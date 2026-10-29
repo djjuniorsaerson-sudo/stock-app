@@ -1,0 +1,91 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root { font-family: "Poppins", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #17201d; background: #f3f5f4; font-synthesis: none; }
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 320px; min-height: 100vh; }
+button, input, select, textarea { font: inherit; }
+button { touch-action: manipulation; }
+:focus-visible { outline: 3px solid rgba(34,107,88,.25); outline-offset: 2px; }
+
+@layer components {
+  .btn { @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border px-4 py-2 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50; }
+  .btn-primary { @apply btn border-brand-700 bg-brand-700 text-white hover:bg-brand-800; }
+  .btn-secondary { @apply btn border-slate-300 bg-white text-slate-700 hover:bg-slate-50; }
+  .field { @apply min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 shadow-sm placeholder:text-slate-400 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-100; }
+  .label { @apply mb-1.5 block text-sm font-semibold text-slate-700; }
+  .panel { @apply rounded-xl border border-slate-200 bg-white shadow-quiet; }
+  .table-wrap { @apply overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-quiet; }
+  .data-table { @apply w-full min-w-[760px] border-collapse text-left text-sm; }
+  .data-table th { @apply border-b border-slate-200 bg-slate-50 px-4 py-3 text-xs font-bold uppercase tracking-wide text-slate-500; }
+  .data-table td { @apply border-b border-slate-100 px-4 py-3 align-middle; }
+  .data-table tbody tr:last-child td { @apply border-b-0; }
+  .mobile-nav { @apply flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-lg text-[10px] font-semibold; }
+}
+
+/* Tema oscuro: superficies administrativas sobrias, sin perder los colores semánticos. */
+.dark { color-scheme: dark; color: #e8efec; background: #0e1513; }
+.dark body { color: #e8efec !important; background: #0e1513 !important; }
+.dark .panel,
+.dark .table-wrap,
+.dark .bg-white,
+.dark [class~="bg-white/95"] { background-color: #151f1c !important; }
+.dark .panel,
+.dark .table-wrap,
+.dark .bg-white { background-color: #151f1c !important; }
+.dark .bg-slate-50 { background-color: #1a2521 !important; }
+.dark .bg-slate-100 { background-color: #22302b !important; }
+.dark .bg-slate-200 { background-color: #31413b !important; }
+.dark .bg-slate-300 { background-color: #52635d !important; }
+.dark .border-slate-100 { border-color: #24322d !important; }
+.dark .border-slate-200 { border-color: #30403a !important; }
+.dark .border-slate-300 { border-color: #40534c !important; }
+.dark .border-slate-400 { border-color: #60746c !important; }
+.dark .divide-slate-100 > :not([hidden]) ~ :not([hidden]),
+.dark .divide-slate-200 > :not([hidden]) ~ :not([hidden]) { border-color: #30403a; }
+.dark .text-slate-900,
+.dark .text-slate-800 { color: #edf4f1 !important; }
+.dark .text-slate-700 { color: #d4dfda !important; }
+.dark .text-slate-600 { color: #b4c2bc !important; }
+.dark .text-slate-500 { color: #95a69f !important; }
+.dark .text-slate-400 { color: #7e9189 !important; }
+.dark .bg-brand-50 { background-color: #17372f; }
+.dark .text-brand-800,
+.dark .text-brand-700 { color: #6fd0b2; }
+.dark .bg-emerald-50 { background-color: #103329; }
+.dark .border-emerald-200 { border-color: #245f4d; }
+.dark .text-emerald-700,
+.dark .text-emerald-800,
+.dark .text-emerald-900 { color: #6ee7b7; }
+.dark .bg-red-50 { background-color: #3a191b; }
+.dark .border-red-200 { border-color: #713337; }
+.dark .text-red-600,
+.dark .text-red-700,
+.dark .text-red-900 { color: #fca5a5; }
+.dark .bg-amber-50 { background-color: #342711; }
+.dark .border-amber-200 { border-color: #70531f; }
+.dark .text-amber-600,
+.dark .text-amber-700,
+.dark .text-amber-800,
+.dark .text-amber-900 { color: #fcd34d; }
+.dark .bg-blue-50,
+.dark .bg-blue-100 { background-color: #142b42; }
+.dark .border-blue-200 { border-color: #28557f; }
+.dark .text-blue-700,
+.dark .text-blue-800,
+.dark .text-blue-950 { color: #93c5fd; }
+.dark .field {
+  color: #edf4f1;
+  background-color: #101815;
+  border-color: #40534c;
+  box-shadow: none;
+}
+.dark .field::placeholder { color: #71837c; }
+.dark .label { color: #d4dfda; }
+.dark .btn-secondary { color: #dce6e2; background-color: #1a2521; border-color: #40534c; }
+.dark .data-table th { color: #95a69f; background-color: #1a2521; border-color: #30403a; }
+.dark .data-table td { border-color: #24322d; }
+.dark select option { color: #edf4f1; background-color: #101815; }
+.dark details { border-color: #30403a; }
+

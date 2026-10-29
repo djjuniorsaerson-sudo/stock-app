@@ -1,0 +1,580 @@
+import { useEffect, useState, type FormEvent } from 'react'
+import { ArrowLeft, ArrowRight, Check, EyeOff, Factory, PackageOpen, Pencil, Plus, Recycle, RotateCcw, Scale, Trash2, TriangleAlert, X } from 'lucide-react'
+import { Empty } from '../components/Empty'
+import { api, formatQty } from '../lib/api'
+import type { Category, Presentation, Product, Unit } from '../types'
+
+type PresentationDraft = {
+  id: string
+  name: string
+  code: string
+  conversionFactor: string
+  useForEntry: boolean
+  useForConsumption: boolean
+  variableQuantity: boolean
+}
+
+type TransformationDraft = {
+  id: string
+  name: string
+  inputQuantity: string
+  outputName: string
+  outputUnitId: string
+  expectedOutputQuantity: string
+  requiresActualQuantity: boolean
+}
+
+type ProductTemplate = 'simple' | 'packaged' | 'weight' | 'transformed'
+
+const newPresentation = (changes: Partial<PresentationDraft> = {}): PresentationDraft => ({
+  id: crypto.randomUUID(),
+  name: '',
+  code: '',
+  conversionFactor: '',
+  useForEntry: true,
+  useForConsumption: false,
+  variableQuantity: false,
+  ...changes,
+})
+
+const newTransformation = (): TransformationDraft => ({
+  id: crypto.randomUUID(),
+  name: '',
+  inputQuantity: '',
+  outputName: '',
+  outputUnitId: '',
+  expectedOutputQuantity: '',
+  requiresActualQuantity: true,
+})
+
+export function Products() {
+  const [products, setProducts] = useState<Product[]>([])
+  const [units, setUnits] = useState<Unit[]>([])
+  const [categories, setCategories] = useState<Category[]>([])
+  const [open, setOpen] = useState(false)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [step, setStep] = useState(1)
+  const [template, setTemplate] = useState<ProductTemplate | ''>('')
+  const [name, setName] = useState('')
+  const [code, setCode] = useState('')
+  const [codeTouched, setCodeTouched] = useState(false)
+  const [categoryId, setCategoryId] = useState('')
+  const [minimum, setMinimum] = useState('')
+  const [description, setDescription] = useState('')
+  const [selectedUnitId, setSelectedUnitId] = useState('')
+  const [drafts, setDrafts] = useState<PresentationDraft[]>([])
+  const [transformations, setTransformations] = useState<TransformationDraft[]>([])
+  const [allowReturn, setAllowReturn] = useState(true)
+  const [allowReusable, setAllowReusable] = useState(false)
+  const [allowLoss, setAllowLoss] = useState(true)
+  const [presentationProduct, setPresentationProduct] = useState<Product | null>(null)
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null)
+  const [productToRemove, setProductToRemove] = useState<Product | null>(null)
+  const [showRemoved, setShowRemoved] = useState(false)
+
+  const load = () =>
+    Promise.all([
+      api<Product[]>('/products'),
+      api<Unit[]>('/units'),
+      api<Category[]>('/categories'),
+    ]).then(([productList, unitList, categoryList]) => {
+      setProducts(productList)
+      setUnits(unitList)
+      setCategories(categoryList)
+    })
+
+  useEffect(() => {
+    load()
+  }, [])
+
+  const selectedUnit = units.find((unit) => unit.id === selectedUnitId)
+  const removedCount = products.filter((product) => !product.active).length
+  const visibleProducts = showRemoved ? products : products.filter((product) => product.active)
+
+  const makeCode = (value: string) => value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 50)
+
+  function findUnit(...terms: string[]) {
+    return units.find((unit) => {
+      const value = `${unit.name} ${unit.abbreviation} ${unit.unit_type}`.toLocaleLowerCase('es')
+      return terms.some((term) => value.includes(term))
+    })
+  }
+
+  function openCreate() {
+    setError('')
+    setStep(1)
+    setTemplate('')
+    setName('')
+    setCode('')
+    setCodeTouched(false)
+    setCategoryId('')
+    setMinimum('')
+    setDescription('')
+    setSelectedUnitId('')
+    setDrafts([])
+    setTransformations([])
+    setAllowReturn(true)
+    setAllowReusable(false)
+    setAllowLoss(true)
+    setOpen(true)
+  }
+
+  function chooseTemplate(value: ProductTemplate) {
+    setTemplate(value)
+    setError('')
+    if (value === 'weight') {
+      setSelectedUnitId(findUnit('kilogramo', 'kg')?.id ?? '')
+      setDrafts([newPresentation({ useForEntry: true, variableQuantity: true })])
+      setTransformations([])
+      return
+    }
+    setSelectedUnitId(findUnit('unidad')?.id ?? '')
+    if (value === 'packaged') {
+      setDrafts([newPresentation({ useForEntry: true })])
+      setTransformations([])
+    } else if (value === 'transformed') {
+      setDrafts([])
+      setTransformations([newTransformation()])
+    } else {
+      setDrafts([])
+      setTransformations([])
+    }
+  }
+
+  function nextStep() {
+    setError('')
+    if (step === 1 && (!template || !name.trim() || !code.trim() || !selectedUnitId)) {
+      setError('Elegí un tipo y completá el nombre y la forma de contar el producto.')
+      return
+    }
+    if (step === 2) {
+      const invalid = drafts.some((draft) => !draft.name.trim() || !draft.conversionFactor || (!draft.useForEntry && !draft.useForConsumption))
+      if (invalid) {
+        setError('Completá el nombre, la equivalencia y para qué se usa cada forma.')
+        return
+      }
+      const normalized = drafts.map((draft) => draft.name.trim().toLocaleLowerCase('es'))
+      if (new Set(normalized).size !== normalized.length) {
+        setError('No podés repetir el nombre de una forma.')
+        return
+      }
+    }
+    if (step === 3) {
+      const invalid = transformations.some((draft) => !draft.name.trim() || !draft.inputQuantity || !draft.outputName.trim() || !draft.outputUnitId)
+      if (invalid) {
+        setError('Completá los datos de la transformación o elegí “No se transforma”.')
+        return
+      }
+    }
+    setStep((current) => Math.min(5, current + 1))
+  }
+
+  function updateTransformation(id: string, changes: Partial<TransformationDraft>) {
+    setTransformations((current) =>
+      current.map((draft) => (draft.id === id ? { ...draft, ...changes } : draft)),
+    )
+  }
+
+  function updateDraft(id: string, changes: Partial<PresentationDraft>) {
+    setDrafts((current) =>
+      current.map((draft) => (draft.id === id ? { ...draft, ...changes } : draft)),
+    )
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setError('')
+
+    const normalizedNames = drafts.map((draft) => draft.name.trim().toLocaleLowerCase('es'))
+    if (new Set(normalizedNames).size !== normalizedNames.length) {
+      setError('No podés repetir el nombre de una presentación.')
+      return
+    }
+    const normalizedTransformations = transformations.map((draft) => draft.name.trim().toLocaleLowerCase('es'))
+    if (new Set(normalizedTransformations).size !== normalizedTransformations.length) {
+      setError('No podés repetir el nombre de una transformación.')
+      return
+    }
+
+    setBusy(true)
+    try {
+      await api('/products', {
+        method: 'POST',
+        body: JSON.stringify({
+          internal_code: code,
+          name,
+          description: description || null,
+          category_id: categoryId || null,
+          base_unit_id: selectedUnitId,
+          minimum_stock: minimum || null,
+          allow_return_to_stock: allowReturn,
+          allow_reusable: allowReusable,
+          allow_loss: allowLoss,
+          presentations: drafts.map((draft) => ({
+            name: draft.name.trim(),
+            code: draft.code.trim() || null,
+            conversion_factor: draft.conversionFactor,
+            use_for_entry: draft.useForEntry,
+            use_for_consumption: draft.useForConsumption,
+            variable_quantity: draft.variableQuantity,
+          })),
+          transformations: transformations.map((draft) => ({
+            name: draft.name.trim(),
+            input_quantity: draft.inputQuantity,
+            output_name: draft.outputName.trim(),
+            output_unit_id: draft.outputUnitId,
+            expected_output_quantity: draft.expectedOutputQuantity || null,
+            requires_actual_quantity: draft.requiresActualQuantity,
+          })),
+        }),
+      })
+      setOpen(false)
+      await load()
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'No se pudo crear el producto')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function saveProduct(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!editingProduct) return
+    const form = new FormData(event.currentTarget)
+    setBusy(true)
+    setError('')
+    try {
+      await api(`/products/${editingProduct.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          internal_code: String(form.get('internal_code') ?? '').trim(),
+          name: String(form.get('name') ?? '').trim(),
+          description: String(form.get('description') ?? '').trim() || null,
+          category_id: form.get('category_id') || null,
+          minimum_stock: form.get('minimum_stock') || null,
+          allow_return_to_stock: form.has('allow_return_to_stock'),
+          allow_reusable: form.has('allow_reusable'),
+          allow_loss: form.has('allow_loss'),
+        }),
+      })
+      setEditingProduct(null)
+      await load()
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'No se pudo guardar el producto')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function removeProduct() {
+    if (!productToRemove) return
+    setBusy(true)
+    setError('')
+    try {
+      await api(`/products/${productToRemove.id}`, { method: 'DELETE' })
+      setProductToRemove(null)
+      await load()
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'No se pudo quitar el producto')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function restoreProduct(product: Product) {
+    setBusy(true)
+    setError('')
+    try {
+      await api(`/products/${product.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ active: true }),
+      })
+      await load()
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'No se pudo recuperar el producto')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="text-sm text-slate-500">Catálogo operativo</p>
+          <h2 className="mt-1 text-2xl font-bold">Productos</h2>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {removedCount > 0 && <button className="btn-secondary" onClick={() => setShowRemoved((value) => !value)}><EyeOff size={16}/>{showRemoved ? 'Ocultar quitados' : `Ver quitados (${removedCount})`}</button>}
+          <button className="btn-primary" onClick={openCreate}>
+            <Plus size={17} /> Nuevo producto
+          </button>
+        </div>
+      </div>
+
+      {error && !open && !editingProduct && !productToRemove && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+
+      <div className="table-wrap hidden md:block">
+        {visibleProducts.length ? (
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Código</th><th>Producto</th><th>Categoría</th><th>Unidad base</th>
+                <th>Stock mínimo</th><th>Estado</th><th><span className="sr-only">Acciones</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {visibleProducts.map((product) => (
+                <tr key={product.id} className={!product.active ? 'opacity-60' : ''}>
+                  <td className="font-mono text-xs">{product.internal_code}</td>
+                  <td>
+                    <strong>{product.name}</strong>
+                    {product.description && <p className="text-xs text-slate-500">{product.description}</p>}
+                  </td>
+                  <td>{categories.find((category) => category.id === product.category_id)?.name ?? '—'}</td>
+                  <td>{units.find((unit) => unit.id === product.base_unit_id)?.name ?? '—'}</td>
+                  <td>{product.minimum_stock ?? '—'}</td>
+                  <td>{product.active ? 'Activo' : 'Inactivo'}</td>
+                  <td>
+                    <div className="flex justify-end gap-1.5">
+                      {product.active ? <>
+                        <button className="btn-secondary min-h-8 px-3 py-1" onClick={() => setPresentationProduct(product)}>Formas</button>
+                        <button className="btn-secondary min-h-8 px-3 py-1" onClick={() => { setError(''); setEditingProduct(product) }}><Pencil size={14}/> Editar</button>
+                        <button aria-label={`Quitar ${product.name}`} title="Quitar producto" className="grid h-8 w-8 place-items-center rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-700" onClick={() => { setError(''); setProductToRemove(product) }}><Trash2 size={16}/></button>
+                      </> : <button className="btn-secondary min-h-8 px-3 py-1" disabled={busy} onClick={() => restoreProduct(product)}><RotateCcw size={14}/> Recuperar</button>}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <Empty title="Todavía no hay productos" description="Creá el primer producto para comenzar a operar." />
+        )}
+      </div>
+
+      <div className="space-y-3 md:hidden">
+        {visibleProducts.length ? visibleProducts.map((product) => (
+          <article key={product.id} className={`panel p-4 ${!product.active ? 'opacity-70' : ''}`}>
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-slate-500">{product.internal_code}</p>
+                <h3 className="mt-1 truncate font-bold">{product.name}</h3>
+                <p className="mt-1 text-xs text-slate-500">{categories.find((category) => category.id === product.category_id)?.name ?? 'Sin categoría'} · {units.find((unit) => unit.id === product.base_unit_id)?.name ?? 'Sin unidad'}</p>
+              </div>
+              <span className={`shrink-0 rounded-md px-2 py-1 text-xs font-bold ${product.active ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>{product.active ? 'Activo' : 'Inactivo'}</span>
+            </div>
+            {product.active ? <div className="mt-3 grid grid-cols-2 gap-2"><button className="btn-secondary justify-center" onClick={() => setPresentationProduct(product)}>Ver formas</button><button className="btn-secondary justify-center" onClick={() => { setError(''); setEditingProduct(product) }}><Pencil size={15}/> Editar</button><button className="col-span-2 min-h-10 rounded-lg text-sm font-bold text-red-700 hover:bg-red-50" onClick={() => { setError(''); setProductToRemove(product) }}><Trash2 className="mr-2 inline" size={15}/>Quitar producto</button></div> : <button className="btn-secondary mt-3 w-full justify-center" disabled={busy} onClick={() => restoreProduct(product)}><RotateCcw size={15}/> Recuperar producto</button>}
+          </article>
+        )) : <Empty title={showRemoved ? 'No hay productos quitados' : 'Todavía no hay productos'} description={showRemoved ? 'Los productos que quites aparecerán acá.' : 'Creá el primer producto para comenzar a operar.'} />}
+      </div>
+
+      {open && (
+        <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-slate-900/40 p-3 sm:p-6">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="new-product-title"
+            className="panel my-auto w-full max-w-4xl overflow-hidden"
+          >
+            <div className="flex items-start justify-between border-b border-slate-200 px-5 py-4 sm:px-6">
+              <div>
+                <h3 id="new-product-title" className="text-lg font-bold">Nuevo producto</h3>
+                <p className="mt-1 text-sm text-slate-500">Paso {step} de 5 · {['Elegir el producto', 'Cómo se maneja', 'Producción', 'Sobrantes', 'Revisar'][step - 1]}</p>
+              </div>
+              <button type="button" aria-label="Cerrar" onClick={() => setOpen(false)} className="p-2">
+                <X size={20} />
+              </button>
+            </div>
+
+            <div className="h-1 bg-slate-100"><div className="h-full bg-emerald-600 transition-all" style={{ width: `${step * 20}%` }} /></div>
+
+            <form onSubmit={submit}>
+              <div className="max-h-[70vh] min-h-[430px] overflow-y-auto px-5 py-5 sm:px-6">
+                {step === 1 && <section>
+                  <h4 className="text-xl font-bold">¿Qué clase de producto querés crear?</h4>
+                  <p className="mt-1 text-sm text-slate-500">Elegí el ejemplo que más se parezca. Después podés cambiar todo.</p>
+                  <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    {([
+                      ['simple', PackageOpen, 'Simple', 'Pan, empanada o unidad'],
+                      ['packaged', PackageOpen, 'Viene en cajas', 'Pollo, descartables o bidones'],
+                      ['weight', Scale, 'Se pesa', 'Fiambrería o verdulería'],
+                      ['transformed', Factory, 'Se transforma', 'Matambre, papa o carbonada'],
+                    ] as const).map(([value, Icon, title, text]) => <button key={value} type="button" onClick={() => chooseTemplate(value)} className={`min-h-32 rounded-xl border p-4 text-left transition ${template === value ? 'border-emerald-500 bg-emerald-50 ring-2 ring-emerald-100' : 'border-slate-200 bg-white hover:border-slate-400'}`}><Icon size={23} className={template === value ? 'text-emerald-700' : 'text-slate-500'}/><strong className="mt-3 block">{title}</strong><span className="mt-1 block text-xs leading-5 text-slate-500">{text}</span></button>)}
+                  </div>
+                  <div className="mt-5 grid gap-4 sm:grid-cols-2">
+                    <div><label className="label" htmlFor="new-name">¿Cómo se llama?</label><input id="new-name" className="field" value={name} onChange={(event) => { const value = event.target.value; setName(value); if (!codeTouched) setCode(makeCode(value)) }} placeholder="Ej.: Pollo" autoFocus/></div>
+                    <div><label className="label" htmlFor="new-category">¿Dónde lo agrupamos?</label><select id="new-category" className="field" value={categoryId} onChange={(event) => setCategoryId(event.target.value)}><option value="">Sin categoría</option>{categories.filter((category) => category.active).map((category) => <option value={category.id} key={category.id}>{category.name}</option>)}</select></div>
+                    <div><label className="label" htmlFor="new-unit">¿Cómo querés ver el stock?</label><select id="new-unit" className="field" value={selectedUnitId} onChange={(event) => setSelectedUnitId(event.target.value)}><option value="">Elegir</option>{units.filter((unit) => unit.active).map((unit) => <option value={unit.id} key={unit.id}>{unit.name} ({unit.abbreviation})</option>)}</select><p className="mt-1.5 text-xs text-slate-500">Ejemplo: pollo en unidades, matambre crudo en bolsitas, fiambre en kilos.</p></div>
+                    <details className="rounded-lg border border-slate-200 p-3"><summary className="cursor-pointer text-sm font-bold">Opciones adicionales</summary><div className="mt-3 space-y-3"><div><label className="label" htmlFor="new-code">Código interno</label><input id="new-code" className="field" value={code} onChange={(event) => { setCodeTouched(true); setCode(event.target.value) }}/></div><div><label className="label" htmlFor="new-minimum">Avisarme cuando queden</label><input id="new-minimum" className="field" type="number" min="0" step="any" value={minimum} onChange={(event) => setMinimum(event.target.value)} placeholder="Opcional"/></div><div><label className="label" htmlFor="new-description">Nota</label><textarea id="new-description" className="field min-h-16 py-2" value={description} onChange={(event) => setDescription(event.target.value)}/></div></div></details>
+                  </div>
+                </section>}
+
+                {step === 2 && <section>
+                  <h4 className="text-xl font-bold">¿Cómo llega o cómo se usa?</h4>
+                  <p className="mt-1 text-sm text-slate-500">Agregá solamente las formas que necesitás. La forma individual ya está incluida.</p>
+                  <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"><Check className="mr-2 inline" size={17}/><strong>Individual</strong> = 1 {selectedUnit?.name ?? 'unidad'}</div>
+                  <div className="mt-4 grid gap-3 sm:grid-cols-2"><button type="button" className="btn-secondary justify-center" onClick={() => setDrafts((items) => [...items, newPresentation({ useForEntry: true, useForConsumption: false })])}><Plus size={16}/>Agregar cómo llega</button><button type="button" className="btn-secondary justify-center" onClick={() => setDrafts((items) => [...items, newPresentation({ useForEntry: false, useForConsumption: true })])}><Plus size={16}/>Agregar cómo se usa o vende</button></div>
+                  {drafts.length === 0 ? <div className="mt-5 rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">Si se maneja solamente de forma individual, no hace falta agregar nada.</div> : <div className="mt-4 space-y-3">{drafts.map((draft, index) => <div key={draft.id} className="rounded-xl border border-slate-200 bg-slate-50 p-4"><div className="grid items-end gap-3 sm:grid-cols-[1fr_160px_40px]"><div><label className="label" htmlFor={`presentation-name-${draft.id}`}>{draft.useForEntry && !draft.useForConsumption ? '¿Cómo llega?' : '¿Cómo se llama esta forma?'}</label><input id={`presentation-name-${draft.id}`} className="field bg-white" value={draft.name} onChange={(event) => updateDraft(draft.id, { name: event.target.value })} placeholder={draft.useForEntry ? 'Ej.: Cajón, bolsa o bidón' : 'Ej.: Mitad o docena'}/></div><div><label className="label" htmlFor={`presentation-factor-${draft.id}`}>¿Cuánto contiene?</label><div className="flex items-center gap-2"><input id={`presentation-factor-${draft.id}`} className="field bg-white" type="number" min="0.000001" step="any" value={draft.conversionFactor} onChange={(event) => updateDraft(draft.id, { conversionFactor: event.target.value })} placeholder={draft.useForEntry ? '9' : '0,5'}/><span className="text-xs text-slate-500">{selectedUnit?.abbreviation}</span></div></div><button type="button" aria-label={`Quitar forma ${index + 1}`} className="grid h-10 w-10 place-items-center rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-700" onClick={() => setDrafts((items) => items.filter((item) => item.id !== draft.id))}><Trash2 size={17}/></button></div><div className="mt-3 flex flex-wrap gap-3"><label className="flex items-center gap-2 text-xs font-semibold"><input type="checkbox" checked={draft.useForEntry} onChange={(event) => updateDraft(draft.id, { useForEntry: event.target.checked })}/>Llega así</label><label className="flex items-center gap-2 text-xs font-semibold"><input type="checkbox" checked={draft.useForConsumption} onChange={(event) => updateDraft(draft.id, { useForConsumption: event.target.checked })}/>Se usa o vende así</label><label className="flex items-center gap-2 text-xs font-semibold"><input type="checkbox" checked={draft.variableQuantity} onChange={(event) => updateDraft(draft.id, { variableQuantity: event.target.checked })}/>La cantidad real puede cambiar</label></div>{draft.name && draft.conversionFactor && <p className="mt-3 rounded-lg bg-white px-3 py-2 text-sm font-semibold">1 {draft.name} suma o descuenta {formatQty(draft.conversionFactor)} {selectedUnit?.name}</p>}</div>)}</div>}
+                </section>}
+
+                {step === 3 && <section>
+                  <h4 className="text-xl font-bold">¿Este producto se transforma al cocinarlo?</h4>
+                  <p className="mt-1 text-sm text-slate-500">Por ejemplo, bolsitas crudas que se convierten en kilos de matambre cocido.</p>
+                  <div className="mt-4 grid gap-3 sm:grid-cols-2"><button type="button" onClick={() => setTransformations([])} className={`rounded-xl border p-5 text-left ${transformations.length === 0 ? 'border-emerald-500 bg-emerald-50' : 'border-slate-200'}`}><strong className="block">No se transforma</strong><span className="mt-1 block text-sm text-slate-500">Se recibe y se usa tal como está.</span></button><button type="button" onClick={() => transformations.length === 0 && setTransformations([newTransformation()])} className={`rounded-xl border p-5 text-left ${transformations.length > 0 ? 'border-blue-500 bg-blue-50' : 'border-slate-200'}`}><strong className="block">Sí, se transforma</strong><span className="mt-1 block text-sm text-slate-500">Quiero registrar cuánto uso y cuánto obtengo.</span></button></div>
+                  {transformations.length > 0 && <div className="mt-4 space-y-3">{transformations.map((draft, index) => { const outputUnit = units.find((unit) => unit.id === draft.outputUnitId); return <div key={draft.id} className="rounded-xl border border-blue-200 bg-blue-50/40 p-4"><div className="grid gap-3 sm:grid-cols-2"><div><label className="label" htmlFor={`transformation-name-${draft.id}`}>¿Qué hacés?</label><input id={`transformation-name-${draft.id}`} className="field bg-white" value={draft.name} onChange={(event) => updateTransformation(draft.id, { name: event.target.value })} placeholder="Ej.: Hervir y desgrasar"/></div><div><label className="label" htmlFor={`transformation-input-${draft.id}`}>¿Cuánto usás?</label><div className="flex items-center gap-2"><input id={`transformation-input-${draft.id}`} className="field bg-white" type="number" min="0.000001" step="any" value={draft.inputQuantity} onChange={(event) => updateTransformation(draft.id, { inputQuantity: event.target.value })} placeholder="20"/><span className="text-xs text-slate-500">{selectedUnit?.abbreviation}</span></div></div><div><label className="label" htmlFor={`transformation-output-${draft.id}`}>¿Qué obtenés?</label><input id={`transformation-output-${draft.id}`} className="field bg-white" value={draft.outputName} onChange={(event) => updateTransformation(draft.id, { outputName: event.target.value })} placeholder="Ej.: Matambre cocido"/></div><div><label className="label" htmlFor={`transformation-unit-${draft.id}`}>¿Cómo lo medís?</label><select id={`transformation-unit-${draft.id}`} className="field bg-white" value={draft.outputUnitId} onChange={(event) => updateTransformation(draft.id, { outputUnitId: event.target.value })}><option value="">Elegir</option>{units.filter((unit) => unit.active).map((unit) => <option key={unit.id} value={unit.id}>{unit.name} ({unit.abbreviation})</option>)}</select></div><div><label className="label" htmlFor={`transformation-expected-${draft.id}`}>Resultado aproximado <span className="font-normal text-slate-400">(opcional)</span></label><div className="flex items-center gap-2"><input id={`transformation-expected-${draft.id}`} className="field bg-white" type="number" min="0.000001" step="any" value={draft.expectedOutputQuantity} onChange={(event) => updateTransformation(draft.id, { expectedOutputQuantity: event.target.value })} placeholder="23"/><span className="text-xs text-slate-500">{outputUnit?.abbreviation}</span></div></div><label className="flex items-center gap-2 self-end pb-3 text-sm font-semibold"><input type="checkbox" checked={draft.requiresActualQuantity} onChange={(event) => updateTransformation(draft.id, { requiresActualQuantity: event.target.checked })}/>Pedir el resultado real cada vez</label></div>{draft.inputQuantity && draft.outputName && <p className="mt-3 rounded-lg bg-white px-3 py-2 text-sm font-semibold">Usás {formatQty(draft.inputQuantity)} {selectedUnit?.abbreviation} y obtenés {draft.expectedOutputQuantity ? `aprox. ${formatQty(draft.expectedOutputQuantity)} ${outputUnit?.abbreviation}` : draft.outputName}.</p>}{transformations.length > 1 && <button type="button" className="mt-3 text-xs font-bold text-red-700" onClick={() => setTransformations((items) => items.filter((item) => item.id !== draft.id))}>Quitar transformación {index + 1}</button>}</div>})}<button type="button" className="btn-secondary" onClick={() => setTransformations((items) => [...items, newTransformation()])}><Plus size={16}/>Agregar otra transformación</button></div>}
+                </section>}
+
+                {step === 4 && <section>
+                  <h4 className="text-xl font-bold">¿Qué puede pasar con lo que sobra?</h4>
+                  <p className="mt-1 text-sm text-slate-500">Marcá todas las opciones posibles. Esto aparecerá al cerrar una producción.</p>
+                  <div className="mt-5 grid gap-4 sm:grid-cols-3"><label className={`cursor-pointer rounded-xl border p-5 ${allowReturn ? 'border-emerald-400 bg-emerald-50' : 'border-slate-200'}`}><span className="flex items-center gap-2 font-bold"><input type="checkbox" checked={allowReturn} onChange={(event) => setAllowReturn(event.target.checked)}/><Recycle size={19}/>Vuelve al depósito</span><span className="mt-2 block text-sm text-slate-500">Quedó sin usar y vuelve al stock.</span></label><label className={`cursor-pointer rounded-xl border p-5 ${allowReusable ? 'border-blue-400 bg-blue-50' : 'border-slate-200'}`}><span className="flex items-center gap-2 font-bold"><input type="checkbox" checked={allowReusable} onChange={(event) => setAllowReusable(event.target.checked)}/><Recycle size={19}/>Se reutiliza</span><span className="mt-2 block text-sm text-slate-500">Quedó preparado y puede usarse después.</span></label><label className={`cursor-pointer rounded-xl border p-5 ${allowLoss ? 'border-red-400 bg-red-50' : 'border-slate-200'}`}><span className="flex items-center gap-2 font-bold"><input type="checkbox" checked={allowLoss} onChange={(event) => setAllowLoss(event.target.checked)}/><TriangleAlert size={19}/>Se descarta</span><span className="mt-2 block text-sm text-slate-500">Se secó, venció, rompió o quedó en mal estado.</span></label></div>
+                </section>}
+
+                {step === 5 && <section>
+                  <h4 className="text-xl font-bold">Revisá antes de crear</h4><p className="mt-1 text-sm text-slate-500">Así se va a comportar este producto.</p>
+                  <div className="mt-5 space-y-4 rounded-xl border border-slate-200 bg-slate-50 p-5"><div><span className="text-xs font-bold uppercase tracking-wide text-slate-500">Producto</span><p className="mt-1 text-lg font-bold">{name}</p><p className="text-sm text-slate-600">El stock se verá en {selectedUnit?.name ?? 'la unidad elegida'}.</p></div><div className="border-t border-slate-200 pt-4"><span className="text-xs font-bold uppercase tracking-wide text-slate-500">Cómo se mueve</span>{drafts.length === 0 ? <p className="mt-1 text-sm">Se carga y descuenta de forma individual.</p> : <ul className="mt-2 space-y-1 text-sm">{drafts.map((draft) => <li key={draft.id}>• 1 {draft.name} equivale a {formatQty(draft.conversionFactor)} {selectedUnit?.name}.</li>)}</ul>}</div><div className="border-t border-slate-200 pt-4"><span className="text-xs font-bold uppercase tracking-wide text-slate-500">Producción</span>{transformations.length === 0 ? <p className="mt-1 text-sm">No se transforma.</p> : <><ul className="mt-2 space-y-1 text-sm">{transformations.map((draft) => <li key={draft.id}>• {formatQty(draft.inputQuantity)} {selectedUnit?.abbreviation} se convierten en {draft.expectedOutputQuantity ? `${formatQty(draft.expectedOutputQuantity)} ` : ''}{draft.outputName}.</li>)}</ul><p className="mt-2 text-xs font-semibold text-blue-700">El producto obtenido se creará automáticamente y tendrá su propio stock.</p></>}</div><div className="border-t border-slate-200 pt-4"><span className="text-xs font-bold uppercase tracking-wide text-slate-500">Sobrantes permitidos</span><p className="mt-1 text-sm">{[allowReturn && 'volver al depósito', allowReusable && 'reutilizarse', allowLoss && 'descartarse'].filter(Boolean).join(', ') || 'ninguna opción'}</p></div></div>
+                </section>}
+
+                {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+              </div>
+
+              <div className="flex items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-5 py-4 sm:px-6">
+                <button type="button" className="btn-secondary" onClick={() => step === 1 ? setOpen(false) : setStep((current) => current - 1)}>{step === 1 ? 'Cancelar' : <><ArrowLeft size={16}/>Atrás</>}</button>
+                {step < 5 ? <button key="continue" type="button" className="btn-primary" onClick={nextStep}>Continuar <ArrowRight size={16}/></button> : <button key="create" type="submit" className="btn-primary" disabled={busy}>{busy ? 'Creando…' : 'Crear producto'}</button>}
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {presentationProduct && (
+        <PresentationManager
+          product={presentationProduct}
+          unit={units.find((item) => item.id === presentationProduct.base_unit_id)}
+          onClose={() => setPresentationProduct(null)}
+        />
+      )}
+
+      {editingProduct && (
+        <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-slate-900/40 p-3 sm:p-6">
+          <div role="dialog" aria-modal="true" aria-labelledby="edit-product-title" className="panel my-auto w-full max-w-2xl overflow-hidden">
+            <div className="flex items-start justify-between border-b border-slate-200 px-5 py-4 sm:px-6">
+              <div><h3 id="edit-product-title" className="text-lg font-bold">Editar producto</h3><p className="mt-1 text-sm text-slate-500">Cambiá solamente lo que necesites.</p></div>
+              <button type="button" aria-label="Cerrar" className="p-2" onClick={() => setEditingProduct(null)}><X size={20}/></button>
+            </div>
+            <form onSubmit={saveProduct}>
+              <div className="max-h-[70vh] space-y-5 overflow-y-auto px-5 py-5 sm:px-6">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div><label className="label" htmlFor="edit-product-name">Nombre</label><input id="edit-product-name" name="name" className="field" defaultValue={editingProduct.name} required autoFocus/></div>
+                  <div><label className="label" htmlFor="edit-product-code">Código interno</label><input id="edit-product-code" name="internal_code" className="field" defaultValue={editingProduct.internal_code} required/></div>
+                  <div><label className="label" htmlFor="edit-product-category">Categoría</label><select id="edit-product-category" name="category_id" className="field" defaultValue={editingProduct.category_id ?? ''}><option value="">Sin categoría</option>{categories.filter((category) => category.active).map((category) => <option value={category.id} key={category.id}>{category.name}</option>)}</select></div>
+                  <div><label className="label" htmlFor="edit-product-minimum">Avisarme cuando queden</label><input id="edit-product-minimum" name="minimum_stock" className="field" type="number" min="0" step="any" defaultValue={editingProduct.minimum_stock ?? ''} placeholder="Opcional"/></div>
+                </div>
+                <div><label className="label" htmlFor="edit-product-description">Nota <span className="font-normal text-slate-400">(opcional)</span></label><textarea id="edit-product-description" name="description" className="field min-h-20 py-2" defaultValue={editingProduct.description ?? ''}/></div>
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-4"><p className="text-sm font-bold">Cómo se manejan los sobrantes</p><div className="mt-3 grid gap-3 sm:grid-cols-3"><label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" name="allow_return_to_stock" defaultChecked={editingProduct.allow_return_to_stock}/>Vuelve al depósito</label><label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" name="allow_reusable" defaultChecked={editingProduct.allow_reusable}/>Se reutiliza</label><label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" name="allow_loss" defaultChecked={editingProduct.allow_loss}/>Puede descartarse</label></div></div>
+                <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900"><strong>La unidad del stock no cambia:</strong> {units.find((unit) => unit.id === editingProduct.base_unit_id)?.name ?? '—'}. Así los movimientos anteriores siguen siendo correctos.</div>
+                {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+              </div>
+              <div className="flex justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-4 sm:px-6"><button type="button" className="btn-secondary" onClick={() => setEditingProduct(null)}>Cancelar</button><button className="btn-primary" disabled={busy}>{busy ? 'Guardando…' : 'Guardar cambios'}</button></div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {productToRemove && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-slate-900/40 p-4">
+          <div role="alertdialog" aria-modal="true" aria-labelledby="remove-product-title" className="panel w-full max-w-md p-6">
+            <div className="grid h-11 w-11 place-items-center rounded-lg bg-red-50 text-red-700"><Trash2 size={21}/></div>
+            <h3 id="remove-product-title" className="mt-4 text-xl font-bold">¿Quitar {productToRemove.name}?</h3>
+            <p className="mt-2 text-sm leading-6 text-slate-600">Ya no aparecerá al registrar entradas, producción o pérdidas. Su historial no se borra y podés recuperarlo cuando quieras.</p>
+            {error && <p role="alert" className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+            <div className="mt-6 flex justify-end gap-2"><button className="btn-secondary" onClick={() => setProductToRemove(null)}>Cancelar</button><button className="min-h-10 rounded-lg bg-red-700 px-4 text-sm font-bold text-white hover:bg-red-800" disabled={busy} onClick={removeProduct}>{busy ? 'Quitando…' : 'Sí, quitar'}</button></div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function PresentationManager({ product, unit, onClose }: { product: Product; unit?: Unit; onClose: () => void }) {
+  const [items, setItems] = useState<Presentation[]>([])
+  const [error, setError] = useState('')
+  const load = () => api<Presentation[]>(`/presentations?product_id=${product.id}`).then(setItems)
+
+  useEffect(() => {
+    load()
+  }, [product.id])
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setError('')
+    const form = new FormData(event.currentTarget)
+    try {
+      await api('/presentations', {
+        method: 'POST',
+        body: JSON.stringify({
+          product_id: product.id,
+          name: form.get('name'),
+          code: form.get('code') || null,
+          conversion_factor: form.get('factor'),
+        }),
+      })
+      event.currentTarget.reset()
+      await load()
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'No se pudo crear')
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center bg-slate-900/40 p-4">
+      <div role="dialog" aria-modal="true" aria-labelledby="presentations-title" className="panel w-full max-w-2xl p-6">
+        <div className="mb-5 flex items-start justify-between">
+          <div>
+            <h3 id="presentations-title" className="text-lg font-bold">Presentaciones de {product.name}</h3>
+            <p className="text-sm text-slate-500">La unidad individual × 1 siempre está disponible. Para una mitad usá 0,5.</p>
+          </div>
+          <button aria-label="Cerrar" onClick={onClose} className="p-2"><X size={20} /></button>
+        </div>
+        <form onSubmit={submit} className="grid gap-3 sm:grid-cols-[1fr_120px_170px_auto]">
+          <div>
+            <label className="label" htmlFor="presentation-name">Nombre</label>
+            <input id="presentation-name" name="name" className="field" placeholder="Ej.: Cajón" required />
+          </div>
+          <div>
+            <label className="label" htmlFor="presentation-code">Código</label>
+            <input id="presentation-code" name="code" className="field" placeholder="Opcional" />
+          </div>
+          <div>
+            <label className="label" htmlFor="presentation-factor">Equivale a {unit?.abbreviation ?? 'unidad base'}</label>
+            <input id="presentation-factor" name="factor" className="field" type="number" min="0.000001" step="any" placeholder="Ej.: 10 o 0,5" required />
+          </div>
+          <button className="btn-primary self-end"><Plus size={16} /> Agregar</button>
+        </form>
+        {error && <p className="mt-3 text-sm text-red-700">{error}</p>}
+        <div className="mt-5 overflow-hidden rounded-lg border border-slate-200">
+          {items.length ? (
+            <table className="w-full text-sm">
+              <thead><tr className="bg-slate-50 text-left text-xs uppercase text-slate-500"><th className="px-3 py-2">Nombre</th><th className="px-3 py-2">Código</th><th className="px-3 py-2 text-right">Equivalencia</th></tr></thead>
+              <tbody>
+                {items.map((item) => (
+                  <tr key={item.id} className="border-t"><td className="px-3 py-2 font-semibold">{item.name}</td><td className="px-3 py-2">{item.code ?? '—'}</td><td className="px-3 py-2 text-right">× {formatQty(item.conversion_factor)}</td></tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <p className="p-5 text-center text-sm text-slate-500">No hay presentaciones adicionales.</p>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
