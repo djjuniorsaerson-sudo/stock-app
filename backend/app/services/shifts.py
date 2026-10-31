@@ -191,6 +191,7 @@ def close_shift(
     for line in sorted(shift.items, key=lambda item: str(item.product_id)):
         close_item = provided[line.id]
         remaining = Decimal(close_item.remaining_quantity)
+        reusable = Decimal(close_item.reusable_quantity)
         loss = Decimal(close_item.loss_quantity)
         dispatched = Decimal(line.dispatched_quantity)
         if remaining > dispatched:
@@ -198,20 +199,32 @@ def close_shift(
                 status.HTTP_422_UNPROCESSABLE_ENTITY,
                 f"El sobrante de {line.product.name} supera lo enviado al turno",
             )
-        if loss > remaining:
+        if reusable + loss > remaining:
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_ENTITY,
-                f"La pérdida de {line.product.name} supera el sobrante",
+                f"La reutilización y la pérdida de {line.product.name} superan el sobrante",
             )
         if line.requires_actual_output and close_item.actual_output_quantity is None:
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_ENTITY,
                 f"Indicá cuánto se obtuvo de {line.output_name}",
             )
-        if remaining and not line.product.allow_return_to_stock:
+        returned = remaining - reusable - loss
+        if returned and not line.product.allow_return_to_stock:
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_ENTITY,
                 f"{line.product.name} no está configurado para volver al stock",
+            )
+        if reusable and not line.product.allow_reusable:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                f"{line.product.name} no está configurado para reutilizarse",
+            )
+        reuse_destination = (close_item.reuse_destination or "").strip() or None
+        if reusable and not reuse_destination:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                f"Indicá para qué se reutiliza {line.product.name}",
             )
         if loss and not line.product.allow_loss:
             raise HTTPException(
@@ -224,17 +237,18 @@ def close_shift(
 
         balance = _locked_balance(db, line.product)
         before_return = Decimal(balance.quantity)
-        after_return = before_return + remaining
-        if remaining:
+        return_before_loss = returned + loss
+        after_return = before_return + return_before_loss
+        if return_before_loss:
             db.add(
                 StockMovement(
                     business_id=user.business_id,
                     product_id=line.product_id,
                     movement_type=MovementType.SHIFT_RETURN,
-                    original_quantity=remaining,
+                    original_quantity=return_before_loss,
                     presentation_name=line.product.base_unit.name,
                     factor_used=Decimal("1"),
-                    base_quantity=remaining,
+                    base_quantity=return_before_loss,
                     stock_before=before_return,
                     stock_after=after_return,
                     user_id=user.id,
@@ -272,12 +286,29 @@ def close_shift(
             balance.quantity = after_loss
 
         line.remaining_quantity = remaining
-        line.returned_quantity = remaining - loss
+        line.returned_quantity = returned
+        line.reusable_quantity = reusable
+        line.reuse_destination = reuse_destination
         line.loss_quantity = loss
         line.consumed_quantity = dispatched - remaining
         line.loss_reason = loss_reason
         line.close_observation = close_item.observation
         line.actual_output_quantity = close_item.actual_output_quantity
+        if reusable:
+            audit(
+                db,
+                business_id=user.business_id,
+                user_id=user.id,
+                action="shift.item.reused",
+                entity_type="inventory_shift_item",
+                entity_id=str(line.id),
+                details={
+                    "shift_id": str(shift.id),
+                    "product_id": str(line.product_id),
+                    "quantity": str(reusable),
+                    "destination": reuse_destination,
+                },
+            )
         if line.output_product_id and close_item.actual_output_quantity is not None:
             actual_output = Decimal(close_item.actual_output_quantity)
             if actual_output:
@@ -321,6 +352,7 @@ def close_shift(
         details={
             "consumed": str(sum(Decimal(item.consumed_quantity or 0) for item in shift.items)),
             "returned": str(sum(Decimal(item.returned_quantity or 0) for item in shift.items)),
+            "reused": str(sum(Decimal(item.reusable_quantity or 0) for item in shift.items)),
             "lost": str(sum(Decimal(item.loss_quantity or 0) for item in shift.items)),
         },
     )

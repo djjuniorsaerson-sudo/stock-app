@@ -331,6 +331,8 @@ class InventoryShiftItem(Base):
     requires_actual_output: Mapped[bool] = mapped_column(Boolean, default=False)
     remaining_quantity: Mapped[Decimal | None] = mapped_column(Numeric(20, 6))
     returned_quantity: Mapped[Decimal | None] = mapped_column(Numeric(20, 6))
+    reusable_quantity: Mapped[Decimal | None] = mapped_column(Numeric(20, 6))
+    reuse_destination: Mapped[str | None] = mapped_column(String(160))
     loss_quantity: Mapped[Decimal | None] = mapped_column(Numeric(20, 6))
     consumed_quantity: Mapped[Decimal | None] = mapped_column(Numeric(20, 6))
     loss_reason: Mapped[str | None] = mapped_column(String(200))

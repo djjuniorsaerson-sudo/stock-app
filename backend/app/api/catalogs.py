@@ -277,10 +277,11 @@ def update_unit(
 
 
 @router.get("/products", response_model=list[ProductOut])
-def products(db: Db, user: CurrentUser):
-    return db.scalars(
-        select(Product).where(Product.business_id == user.business_id).order_by(Product.name)
-    ).all()
+def products(db: Db, user: CurrentUser, include_inactive: bool = False):
+    query = select(Product).where(Product.business_id == user.business_id)
+    if not include_inactive:
+        query = query.where(Product.active.is_(True))
+    return db.scalars(query.order_by(Product.name)).all()
 
 
 @router.post("/products", response_model=ProductOut, status_code=201)

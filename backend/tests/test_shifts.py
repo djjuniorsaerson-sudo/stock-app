@@ -118,6 +118,54 @@ def test_shift_close_rejects_remaining_above_dispatched(auth_client, seeded):
     assert response.status_code == 422
 
 
+def test_reusable_product_returns_to_stock_for_next_shift(auth_client, seeded):
+    product, _ = setup_chicken_stock(auth_client, seeded)
+    updated = auth_client.put(
+        f"/api/products/{product['id']}",
+        json={"allow_return_to_stock": False, "allow_reusable": True},
+    )
+    assert updated.status_code == 200
+
+    opened = auth_client.post(
+        "/api/shifts",
+        json={
+            "name": "Turno tarde",
+            "business_date": date.today().isoformat(),
+            "idempotency_key": str(uuid.uuid4()),
+            "items": [{"product_id": product["id"], "quantity": "5"}],
+        },
+    ).json()
+    closed = auth_client.post(
+        f"/api/shifts/{opened['id']}/close",
+        json={
+            "idempotency_key": str(uuid.uuid4()),
+            "items": [
+                {
+                    "shift_item_id": opened["items"][0]["id"],
+                    "remaining_quantity": "2",
+                    "reusable_quantity": "2",
+                    "reuse_destination": "Picadillo para empanadas",
+                }
+            ],
+        },
+    )
+
+    assert closed.status_code == 200
+    item = closed.json()["items"][0]
+    assert Decimal(item["returned_quantity"]) == Decimal("0")
+    assert Decimal(item["reusable_quantity"]) == Decimal("2")
+    assert item["reuse_destination"] == "Picadillo para empanadas"
+    stock = next(
+        row for row in auth_client.get("/api/stock").json()
+        if row["product_id"] == product["id"]
+    )
+    assert Decimal(stock["quantity"]) == Decimal("85")
+    assert not any(
+        movement["movement_type"] == "SHIFT_RETURN"
+        for movement in auth_client.get("/api/movements?page_size=20").json()
+    )
+
+
 def test_shift_accepts_whole_and_half_units_of_same_product(auth_client, seeded):
     product = auth_client.post(
         "/api/products",

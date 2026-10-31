@@ -189,7 +189,12 @@ def test_product_can_be_edited_removed_and_restored_without_losing_it(auth_clien
     removed = auth_client.delete(f"/api/products/{product_id}")
     assert removed.status_code == 200
     assert removed.json()["active"] is False
-    assert any(item["id"] == product_id for item in auth_client.get("/api/products").json())
+    assert not any(item["id"] == product_id for item in auth_client.get("/api/products").json())
+    assert any(
+        item["id"] == product_id
+        for item in auth_client.get("/api/products?include_inactive=true").json()
+    )
+    assert not any(item["product_id"] == product_id for item in auth_client.get("/api/stock").json())
 
     restored = auth_client.put(f"/api/products/{product_id}", json={"active": True})
     assert restored.status_code == 200

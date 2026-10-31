@@ -2,7 +2,7 @@ import uuid
 from datetime import date, datetime
 from decimal import Decimal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 from app.models import MovementType, ShiftStatus
 
@@ -265,10 +265,25 @@ class ShiftOpenCreate(BaseModel):
 class ShiftCloseItem(BaseModel):
     shift_item_id: uuid.UUID
     remaining_quantity: Decimal = Field(ge=0)
+    reusable_quantity: Decimal = Field(default=Decimal("0"), ge=0)
+    reuse_destination: str | None = Field(default=None, max_length=160)
     loss_quantity: Decimal = Field(default=Decimal("0"), ge=0)
     loss_reason: str | None = Field(default=None, max_length=200)
     observation: str | None = Field(default=None, max_length=2000)
     actual_output_quantity: Decimal | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def reject_non_finite_quantities(self):
+        for field_name in (
+            "remaining_quantity",
+            "reusable_quantity",
+            "loss_quantity",
+            "actual_output_quantity",
+        ):
+            value = getattr(self, field_name)
+            if value is not None and not value.is_finite():
+                raise ValueError("Las cantidades deben ser números válidos")
+        return self
 
 
 class ShiftCloseCreate(BaseModel):
@@ -305,6 +320,8 @@ class ShiftItemOut(ORMModel):
     requires_actual_output: bool
     remaining_quantity: Decimal | None
     returned_quantity: Decimal | None
+    reusable_quantity: Decimal | None
+    reuse_destination: str | None
     loss_quantity: Decimal | None
     consumed_quantity: Decimal | None
     loss_reason: str | None

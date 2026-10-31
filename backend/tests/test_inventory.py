@@ -1,4 +1,5 @@
 import uuid
+from decimal import Decimal
 
 from app.models import AuditLog, StockMovement
 
@@ -127,6 +128,69 @@ def test_two_halves_discount_one_whole_unit_exactly(auth_client, seeded):
     assert first_half.json()["stock_after"] == "9.500000"
     assert second_half.status_code == 201
     assert second_half.json()["stock_after"] == "9.000000"
+
+
+def test_everyday_products_keep_exact_stock_with_their_presentations(auth_client, seeded):
+    kilogram = auth_client.post(
+        "/api/units",
+        json={"name": "kilogramo", "abbreviation": "kg", "unit_type": "peso", "decimal_places": 3},
+    ).json()
+    liter = auth_client.post(
+        "/api/units",
+        json={"name": "litro", "abbreviation": "l", "unit_type": "volumen", "decimal_places": 3},
+    ).json()
+
+    products = [
+        ("PAP-001", "Papa", kilogram["id"], "Caja de 15 kg", "15", "Bolsa de 2,5 kg", "2.5", "1", "12.5"),
+        ("EMP-001", "Empanada árabe", str(seeded["unit"].id), "Docena", "12", "Unidad", "1", "3", "35"),
+        ("ACE-001", "Aceite para fritura", liter["id"], "Bidón de 20 l", "20", "Litro", "1", "2", "39"),
+        ("BAN-001", "Bandeja descartable", str(seeded["unit"].id), "Bulto de 100", "100", "Unidad", "1", "1", "93"),
+    ]
+
+    expected = {}
+    for code, name, unit_id, entry_name, entry_factor, loss_name, loss_factor, entry_qty, expected_qty in products:
+        product = auth_client.post(
+            "/api/products",
+            json={
+                "internal_code": code,
+                "name": name,
+                "base_unit_id": unit_id,
+                "presentations": [
+                    {"name": entry_name, "conversion_factor": entry_factor},
+                    {"name": loss_name, "conversion_factor": loss_factor},
+                ],
+            },
+        ).json()
+        presentations = {
+            item["name"]: item
+            for item in auth_client.get(f"/api/presentations?product_id={product['id']}").json()
+        }
+        entry = auth_client.post(
+            "/api/entries",
+            json={
+                "product_id": product["id"],
+                "presentation_id": presentations[entry_name]["id"],
+                "quantity": entry_qty,
+                "idempotency_key": str(uuid.uuid4()),
+            },
+        )
+        assert entry.status_code == 201
+        loss_quantity = "7" if code == "BAN-001" else "1"
+        loss = auth_client.post(
+            "/api/losses",
+            json={
+                "product_id": product["id"],
+                "presentation_id": presentations[loss_name]["id"],
+                "quantity": loss_quantity,
+                "reason": "Otro",
+                "idempotency_key": str(uuid.uuid4()),
+            },
+        )
+        assert loss.status_code == 201
+        expected[product["id"]] = Decimal(expected_qty)
+
+    stock = {row["product_id"]: Decimal(row["quantity"]) for row in auth_client.get("/api/stock").json()}
+    assert {product_id: stock[product_id] for product_id in expected} == expected
 
 
 def test_product_can_be_created_with_presentations(auth_client, seeded):

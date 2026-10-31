@@ -6,7 +6,7 @@ import { useTheme } from '../context/ThemeContext'
 
 const principal = [
   ['/','Inicio',LayoutDashboard,null], ['/stock','Stock actual',Boxes,'stock.view'], ['/entradas','Entrada de mercadería',PackagePlus,'entries.create'],
-  ['/turnos','Turnos de producción',TimerReset,'shifts.view'], ['/perdidas','Egreso por pérdida',TriangleAlert,'losses.create'], ['/historial','Historial',History,'movements.view']
+  ['/turnos','Producción',TimerReset,'shifts.view'], ['/perdidas','Egreso por pérdida',TriangleAlert,'losses.create'], ['/historial','Historial',History,'movements.view']
 ] as const
 const admin = [['/productos','Productos',Archive,'products.create'],['/usuarios','Usuarios',Users,'users.manage'],['/configuracion','Configuración',Settings,'units.manage']] as const
 

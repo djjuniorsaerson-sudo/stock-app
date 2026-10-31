@@ -63,7 +63,10 @@ def stock(
         .outerjoin(StockBalance, StockBalance.product_id == Product.id)
         .outerjoin(Category, Category.id == Product.category_id)
         .outerjoin(last_move, last_move.c.product_id == Product.id)
-        .where(Product.business_id == user.business_id)
+        .where(
+            Product.business_id == user.business_id,
+            Product.active.is_(True),
+        )
     )
     if search:
         query = query.where(

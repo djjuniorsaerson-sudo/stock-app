@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { ArrowLeft, ArrowRight, Check, EyeOff, Factory, PackageOpen, Pencil, Plus, Recycle, RotateCcw, Scale, Trash2, TriangleAlert, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, CheckCircle2, EyeOff, Factory, PackageOpen, Pencil, Plus, Recycle, RotateCcw, Scale, Trash2, TriangleAlert, X } from 'lucide-react'
 import { Empty } from '../components/Empty'
 import { api, formatQty } from '../lib/api'
 import type { Category, Presentation, Product, Unit } from '../types'
@@ -72,10 +72,11 @@ export function Products() {
   const [editingProduct, setEditingProduct] = useState<Product | null>(null)
   const [productToRemove, setProductToRemove] = useState<Product | null>(null)
   const [showRemoved, setShowRemoved] = useState(false)
+  const [message, setMessage] = useState('')
 
   const load = () =>
     Promise.all([
-      api<Product[]>('/products'),
+      api<Product[]>('/products?include_inactive=true'),
       api<Unit[]>('/units'),
       api<Category[]>('/categories'),
     ]).then(([productList, unitList, categoryList]) => {
@@ -109,6 +110,7 @@ export function Products() {
 
   function openCreate() {
     setError('')
+    setMessage('')
     setStep(1)
     setTemplate('')
     setName('')
@@ -277,10 +279,13 @@ export function Products() {
     if (!productToRemove) return
     setBusy(true)
     setError('')
+    setMessage('')
     try {
-      await api(`/products/${productToRemove.id}`, { method: 'DELETE' })
+      const removed = await api<Product>(`/products/${productToRemove.id}`, { method: 'DELETE' })
+      setProducts((current) => current.map((product) => product.id === removed.id ? removed : product))
+      setShowRemoved(false)
       setProductToRemove(null)
-      await load()
+      setMessage(`${removed.name} se quitó correctamente.`)
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'No se pudo quitar el producto')
     } finally {
@@ -291,12 +296,14 @@ export function Products() {
   async function restoreProduct(product: Product) {
     setBusy(true)
     setError('')
+    setMessage('')
     try {
-      await api(`/products/${product.id}`, {
+      const restored = await api<Product>(`/products/${product.id}`, {
         method: 'PUT',
         body: JSON.stringify({ active: true }),
       })
-      await load()
+      setProducts((current) => current.map((item) => item.id === restored.id ? restored : item))
+      setMessage(`${restored.name} volvió a estar disponible.`)
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'No se pudo recuperar el producto')
     } finally {
@@ -320,6 +327,7 @@ export function Products() {
       </div>
 
       {error && !open && !editingProduct && !productToRemove && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+      {message && !open && !editingProduct && !productToRemove && <p role="status" className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm font-semibold text-emerald-800"><CheckCircle2 size={18}/>{message}</p>}
 
       <div className="table-wrap hidden md:block">
         {visibleProducts.length ? (
@@ -340,7 +348,7 @@ export function Products() {
                   </td>
                   <td>{categories.find((category) => category.id === product.category_id)?.name ?? '—'}</td>
                   <td>{units.find((unit) => unit.id === product.base_unit_id)?.name ?? '—'}</td>
-                  <td>{product.minimum_stock ?? '—'}</td>
+                  <td>{product.minimum_stock != null ? formatQty(product.minimum_stock) : '—'}</td>
                   <td>{product.active ? 'Activo' : 'Inactivo'}</td>
                   <td>
                     <div className="flex justify-end gap-1.5">
@@ -476,7 +484,7 @@ export function Products() {
                   <div><label className="label" htmlFor="edit-product-name">Nombre</label><input id="edit-product-name" name="name" className="field" defaultValue={editingProduct.name} required autoFocus/></div>
                   <div><label className="label" htmlFor="edit-product-code">Código interno</label><input id="edit-product-code" name="internal_code" className="field" defaultValue={editingProduct.internal_code} required/></div>
                   <div><label className="label" htmlFor="edit-product-category">Categoría</label><select id="edit-product-category" name="category_id" className="field" defaultValue={editingProduct.category_id ?? ''}><option value="">Sin categoría</option>{categories.filter((category) => category.active).map((category) => <option value={category.id} key={category.id}>{category.name}</option>)}</select></div>
-                  <div><label className="label" htmlFor="edit-product-minimum">Avisarme cuando queden</label><input id="edit-product-minimum" name="minimum_stock" className="field" type="number" min="0" step="any" defaultValue={editingProduct.minimum_stock ?? ''} placeholder="Opcional"/></div>
+                  <div><label className="label" htmlFor="edit-product-minimum">Avisarme cuando queden</label><input id="edit-product-minimum" name="minimum_stock" className="field" type="number" min="0" step="any" defaultValue={editingProduct.minimum_stock != null ? Number(editingProduct.minimum_stock) : ''} placeholder="Opcional"/></div>
                 </div>
                 <div><label className="label" htmlFor="edit-product-description">Nota <span className="font-normal text-slate-400">(opcional)</span></label><textarea id="edit-product-description" name="description" className="field min-h-20 py-2" defaultValue={editingProduct.description ?? ''}/></div>
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-4"><p className="text-sm font-bold">Cómo se manejan los sobrantes</p><div className="mt-3 grid gap-3 sm:grid-cols-3"><label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" name="allow_return_to_stock" defaultChecked={editingProduct.allow_return_to_stock}/>Vuelve al depósito</label><label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" name="allow_reusable" defaultChecked={editingProduct.allow_reusable}/>Se reutiliza</label><label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" name="allow_loss" defaultChecked={editingProduct.allow_loss}/>Puede descartarse</label></div></div>
