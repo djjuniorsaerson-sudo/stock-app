@@ -4,8 +4,8 @@ from fastapi import APIRouter, Depends, Query
 
 from app.api.deps import Db, require
 from app.models import ShiftStatus
-from app.schemas import ShiftCloseCreate, ShiftOpenCreate, ShiftOut
-from app.services.shifts import close_shift, get_shift, list_shifts, open_shift
+from app.schemas import ShiftAddItemsCreate, ShiftCloseCreate, ShiftOpenCreate, ShiftOut
+from app.services.shifts import add_shift_items, close_shift, get_shift, list_shifts, open_shift
 
 router = APIRouter(prefix="/shifts", tags=["Turnos de inventario"])
 
@@ -32,6 +32,16 @@ def create_shift(
     user=Depends(require("shifts.create")),
 ):
     return open_shift(db, user=user, payload=payload)
+
+
+@router.post("/{shift_id}/items", response_model=ShiftOut, status_code=201)
+def add_items_to_shift(
+    shift_id: uuid.UUID,
+    payload: ShiftAddItemsCreate,
+    db: Db,
+    user=Depends(require("shifts.create")),
+):
+    return add_shift_items(db, user=user, shift_id=shift_id, payload=payload)
 
 
 @router.post("/{shift_id}/close", response_model=ShiftOut)

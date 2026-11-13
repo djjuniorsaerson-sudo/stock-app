@@ -119,16 +119,23 @@ class InitialPresentationCreate(BaseModel):
     conversion_factor: Decimal = Field(gt=0)
     use_for_entry: bool = True
     use_for_consumption: bool = True
+    use_for_sale: bool = False
     variable_quantity: bool = False
+
+
+class OutputSaleFormCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    conversion_factor: Decimal = Field(gt=0)
 
 
 class InitialTransformationCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
-    input_quantity: Decimal = Field(gt=0)
+    input_quantity: Decimal = Field(default=Decimal("1"), gt=0)
     output_name: str = Field(min_length=1, max_length=160)
     output_unit_id: uuid.UUID
     expected_output_quantity: Decimal | None = Field(default=None, gt=0)
     requires_actual_quantity: bool = True
+    output_sales_forms: list[OutputSaleFormCreate] = Field(default_factory=list, max_length=20)
 
 
 class ProductOut(ORMModel):
@@ -142,6 +149,7 @@ class ProductOut(ORMModel):
     allow_return_to_stock: bool
     allow_reusable: bool
     allow_loss: bool
+    production_only: bool
     active: bool
 
 
@@ -152,6 +160,7 @@ class PresentationCreate(BaseModel):
     conversion_factor: Decimal = Field(gt=0)
     use_for_entry: bool = True
     use_for_consumption: bool = True
+    use_for_sale: bool = False
     variable_quantity: bool = False
 
 
@@ -163,6 +172,7 @@ class PresentationOut(ORMModel):
     conversion_factor: Decimal
     use_for_entry: bool
     use_for_consumption: bool
+    use_for_sale: bool
     variable_quantity: bool
     active: bool
 
@@ -182,6 +192,69 @@ class TransformationOut(ORMModel):
     expected_output_quantity: Decimal | None
     requires_actual_quantity: bool
     active: bool
+
+
+class RecipeIngredientCreate(BaseModel):
+    product_id: uuid.UUID
+    quantity: Decimal = Field(gt=0)
+
+
+class RecipeCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=160)
+    output_product_id: uuid.UUID
+    output_quantity: Decimal = Field(gt=0)
+    notes: str | None = Field(default=None, max_length=2000)
+    ingredients: list[RecipeIngredientCreate] = Field(min_length=1, max_length=50)
+
+    @field_validator("ingredients")
+    @classmethod
+    def unique_ingredients(cls, value: list[RecipeIngredientCreate]):
+        product_ids = [item.product_id for item in value]
+        if len(product_ids) != len(set(product_ids)):
+            raise ValueError("No se puede repetir un ingrediente")
+        return value
+
+
+class RecipeUpdate(RecipeCreate):
+    active: bool = True
+
+
+class RecipeIngredientOut(ORMModel):
+    id: uuid.UUID
+    product_id: uuid.UUID
+    product_name: str
+    quantity: Decimal
+    unit: str
+
+
+class RecipeOut(ORMModel):
+    id: uuid.UUID
+    name: str
+    output_product_id: uuid.UUID
+    output_product_name: str
+    output_quantity: Decimal
+    output_unit: str
+    notes: str | None
+    active: bool
+    ingredients: list[RecipeIngredientOut]
+
+
+class RecipeProduceCreate(BaseModel):
+    batches: Decimal = Field(gt=0)
+    observation: str | None = Field(default=None, max_length=2000)
+    idempotency_key: str = Field(min_length=8, max_length=120)
+
+
+class RecipeProductionOut(ORMModel):
+    id: uuid.UUID
+    recipe_id: uuid.UUID
+    recipe_name: str
+    output_product_id: uuid.UUID
+    batches: Decimal
+    output_quantity: Decimal
+    user_id: uuid.UUID
+    occurred_at: datetime
+    observation: str | None
 
 
 class MovementCreate(BaseModel):
@@ -262,15 +335,36 @@ class ShiftOpenCreate(BaseModel):
         return value
 
 
+class ShiftAddItemsCreate(BaseModel):
+    items: list[ShiftOpenItem] = Field(min_length=1, max_length=100)
+    observation: str | None = Field(default=None, max_length=2000)
+    idempotency_key: str = Field(min_length=8, max_length=120)
+
+    @field_validator("items")
+    @classmethod
+    def unique_product_forms(cls, value: list[ShiftOpenItem]):
+        forms = [(item.product_id, item.presentation_id) for item in value]
+        if len(forms) != len(set(forms)):
+            raise ValueError("No se puede repetir la misma forma dentro del envío")
+        return value
+
+
+class ShiftSaleCreate(BaseModel):
+    presentation_id: uuid.UUID
+    quantity: Decimal = Field(gt=0)
+
+
 class ShiftCloseItem(BaseModel):
     shift_item_id: uuid.UUID
     remaining_quantity: Decimal = Field(ge=0)
     reusable_quantity: Decimal = Field(default=Decimal("0"), ge=0)
+    reuse_product_id: uuid.UUID | None = None
     reuse_destination: str | None = Field(default=None, max_length=160)
     loss_quantity: Decimal = Field(default=Decimal("0"), ge=0)
     loss_reason: str | None = Field(default=None, max_length=200)
     observation: str | None = Field(default=None, max_length=2000)
     actual_output_quantity: Decimal | None = Field(default=None, ge=0)
+    sales: list[ShiftSaleCreate] = Field(default_factory=list, max_length=50)
 
     @model_validator(mode="after")
     def reject_non_finite_quantities(self):
@@ -284,6 +378,14 @@ class ShiftCloseItem(BaseModel):
             if value is not None and not value.is_finite():
                 raise ValueError("Las cantidades deben ser números válidos")
         return self
+
+    @field_validator("sales")
+    @classmethod
+    def unique_sales_forms(cls, value: list[ShiftSaleCreate]):
+        presentation_ids = [item.presentation_id for item in value]
+        if len(presentation_ids) != len(set(presentation_ids)):
+            raise ValueError("No se puede repetir una forma de venta")
+        return value
 
 
 class ShiftCloseCreate(BaseModel):
@@ -321,9 +423,13 @@ class ShiftItemOut(ORMModel):
     remaining_quantity: Decimal | None
     returned_quantity: Decimal | None
     reusable_quantity: Decimal | None
+    reuse_product_id: uuid.UUID | None
     reuse_destination: str | None
     loss_quantity: Decimal | None
     consumed_quantity: Decimal | None
+    sales_breakdown: list[dict] | None
+    expected_remaining_quantity: Decimal | None
+    stock_difference: Decimal | None
     loss_reason: str | None
     close_observation: str | None
 

@@ -45,6 +45,7 @@ def _get_or_create_output_product(db: Db, *, user, source: Product, name: str, u
         )
     )
     if existing:
+        existing.production_only = True
         return existing
     base_code = f"{source.internal_code[:38]}-PROD"
     code = base_code
@@ -68,6 +69,7 @@ def _get_or_create_output_product(db: Db, *, user, source: Product, name: str, u
         allow_return_to_stock=True,
         allow_reusable=True,
         allow_loss=True,
+        production_only=True,
     )
     db.add(output)
     db.flush()
@@ -81,6 +83,50 @@ def _get_or_create_output_product(db: Db, *, user, source: Product, name: str, u
         details={"created_as_production_result_of": str(source.id)},
     )
     return output
+
+
+def _configure_output_sales_forms(db: Db, *, user, output: Product, forms) -> None:
+    normalized = [form.name.strip().casefold() for form in forms]
+    if len(normalized) != len(set(normalized)):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "No se puede repetir una forma de venta del producto resultante",
+        )
+    existing = {
+        item.name.strip().casefold(): item
+        for item in db.scalars(
+            select(ProductPresentation).where(ProductPresentation.product_id == output.id)
+        ).all()
+    }
+    for form in forms:
+        key = form.name.strip().casefold()
+        item = existing.get(key)
+        if item:
+            item.conversion_factor = form.conversion_factor
+            item.use_for_sale = True
+            item.active = True
+        else:
+            item = ProductPresentation(
+                product_id=output.id,
+                name=form.name.strip(),
+                conversion_factor=form.conversion_factor,
+                use_for_entry=False,
+                use_for_consumption=False,
+                use_for_sale=True,
+                variable_quantity=False,
+                created_by_id=user.id,
+            )
+            db.add(item)
+            db.flush()
+        audit(
+            db,
+            business_id=user.business_id,
+            user_id=user.id,
+            action="presentation.configured_for_sale",
+            entity_type="product_presentation",
+            entity_id=str(item.id),
+            details={"output_product_id": str(output.id)},
+        )
 
 
 def _commit_unique(db: Db, message: str):
@@ -363,7 +409,7 @@ def create_product(payload: ProductCreate, db: Db, user=Depends(require("product
             source_product_id=item.id,
             created_by_id=user.id,
             output_product_id=output_product.id,
-            **transformation_data.model_dump(),
+            **transformation_data.model_dump(exclude={"output_sales_forms"}),
         )
         db.add(transformation)
         db.flush()
@@ -374,6 +420,12 @@ def create_product(payload: ProductCreate, db: Db, user=Depends(require("product
             action="transformation.created",
             entity_type="product_transformation",
             entity_id=str(transformation.id),
+        )
+        _configure_output_sales_forms(
+            db,
+            user=user,
+            output=output_product,
+            forms=transformation_data.output_sales_forms,
         )
     _commit_unique(db, "Ya existe un producto con ese código")
     return item
@@ -530,7 +582,7 @@ def create_product_transformation(
         )
     ):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Unidad de resultado inválida")
-    data = payload.model_dump(exclude={"product_id"})
+    data = payload.model_dump(exclude={"product_id", "output_sales_forms"})
     output_product = _get_or_create_output_product(
         db,
         user=user,
@@ -547,6 +599,12 @@ def create_product_transformation(
     )
     db.add(item)
     db.flush()
+    _configure_output_sales_forms(
+        db,
+        user=user,
+        output=output_product,
+        forms=payload.output_sales_forms,
+    )
     audit(
         db,
         business_id=user.business_id,

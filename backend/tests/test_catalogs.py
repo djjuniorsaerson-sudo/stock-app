@@ -132,10 +132,8 @@ def test_product_can_store_presentations_transformations_and_handling_rules(auth
             "transformations": [
                 {
                     "name": "Cocción de matambre",
-                    "input_quantity": "20",
                     "output_name": "Matambre cocido",
                     "output_unit_id": kilogram.json()["id"],
-                    "expected_output_quantity": "23",
                     "requires_actual_quantity": True,
                 }
             ],
@@ -157,8 +155,23 @@ def test_product_can_store_presentations_transformations_and_handling_rules(auth
     )
     assert transformations.status_code == 200
     assert transformations.json()[0]["output_name"] == "Matambre cocido"
-    assert transformations.json()[0]["expected_output_quantity"] == "23.000000"
+    assert transformations.json()[0]["input_quantity"] == "1.000000"
+    assert transformations.json()[0]["expected_output_quantity"] is None
     assert transformations.json()[0]["requires_actual_quantity"] is True
+    output_product = next(
+        item for item in auth_client.get("/api/products").json()
+        if item["id"] == transformations.json()[0]["output_product_id"]
+    )
+    assert output_product["production_only"] is True
+    rejected_entry = auth_client.post(
+        "/api/entries",
+        json={
+            "product_id": output_product["id"],
+            "quantity": "1",
+            "idempotency_key": "production-only-entry-test",
+        },
+    )
+    assert rejected_entry.status_code == 422
 
 
 def test_product_can_be_edited_removed_and_restored_without_losing_it(auth_client, seeded):

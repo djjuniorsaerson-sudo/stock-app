@@ -50,7 +50,7 @@ export function Operation({ type }: { type: 'entry' | 'loss' }) {
   const current = Number(stock.find((item) => item.product_id === productId)?.quantity ?? 0)
   const selectedProduct = products.find((item) => item.id === productId)
   const matchingProducts = products
-    .filter((item) => item.active && `${item.internal_code} ${item.name}`.toLowerCase().includes(productSearch.toLowerCase()))
+    .filter((item) => item.active && (!entry || !item.production_only) && `${item.internal_code} ${item.name}`.toLowerCase().includes(productSearch.toLowerCase()))
     .sort((a, b) => a.name.localeCompare(b.name))
   const productOptions = matchingProducts
   const presentation = presentations.find((item) => item.id === presentationId)

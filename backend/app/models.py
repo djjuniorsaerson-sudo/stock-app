@@ -10,6 +10,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    JSON,
     Numeric,
     String,
     Text,
@@ -33,6 +34,8 @@ class MovementType(str, enum.Enum):
     REVERSAL = "REVERSAL"
     SHIFT_DISPATCH = "SHIFT_DISPATCH"
     SHIFT_RETURN = "SHIFT_RETURN"
+    RECIPE_CONSUMPTION = "RECIPE_CONSUMPTION"
+    RECIPE_PRODUCTION = "RECIPE_PRODUCTION"
 
 
 class ShiftStatus(str, enum.Enum):
@@ -165,6 +168,7 @@ class Product(Base):
     allow_return_to_stock: Mapped[bool] = mapped_column(Boolean, default=True)
     allow_reusable: Mapped[bool] = mapped_column(Boolean, default=False)
     allow_loss: Mapped[bool] = mapped_column(Boolean, default=True)
+    production_only: Mapped[bool] = mapped_column(Boolean, default=False)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
     updated_at: Mapped[datetime] = mapped_column(
@@ -191,6 +195,7 @@ class ProductPresentation(Base):
     conversion_factor: Mapped[Decimal] = mapped_column(Numeric(20, 6))
     use_for_entry: Mapped[bool] = mapped_column(Boolean, default=True)
     use_for_consumption: Mapped[bool] = mapped_column(Boolean, default=True)
+    use_for_sale: Mapped[bool] = mapped_column(Boolean, default=False)
     variable_quantity: Mapped[bool] = mapped_column(Boolean, default=False)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
@@ -219,6 +224,69 @@ class ProductTransformation(Base):
     )
     output_unit: Mapped[MeasurementUnit] = relationship()
     output_product: Mapped[Product | None] = relationship(foreign_keys=[output_product_id])
+
+
+class Recipe(Base):
+    __tablename__ = "recipes"
+    __table_args__ = (UniqueConstraint("business_id", "name"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    business_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("businesses.id"), index=True)
+    name: Mapped[str] = mapped_column(String(160))
+    output_product_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("products.id"), index=True)
+    output_quantity: Mapped[Decimal] = mapped_column(Numeric(20, 6))
+    notes: Mapped[str | None] = mapped_column(Text)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_by_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
+    output_product: Mapped[Product] = relationship(foreign_keys=[output_product_id])
+    ingredients: Mapped[list["RecipeIngredient"]] = relationship(
+        back_populates="recipe", cascade="all, delete-orphan", order_by="RecipeIngredient.created_at"
+    )
+
+    @property
+    def output_product_name(self) -> str:
+        return self.output_product.name
+
+    @property
+    def output_unit(self) -> str:
+        return self.output_product.base_unit.abbreviation
+
+
+class RecipeIngredient(Base):
+    __tablename__ = "recipe_ingredients"
+    __table_args__ = (UniqueConstraint("recipe_id", "product_id"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    recipe_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("recipes.id"), index=True)
+    product_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("products.id"), index=True)
+    quantity: Mapped[Decimal] = mapped_column(Numeric(20, 6))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    recipe: Mapped[Recipe] = relationship(back_populates="ingredients")
+    product: Mapped[Product] = relationship()
+
+    @property
+    def product_name(self) -> str:
+        return self.product.name
+
+    @property
+    def unit(self) -> str:
+        return self.product.base_unit.abbreviation
+
+
+class RecipeProduction(Base):
+    __tablename__ = "recipe_productions"
+    __table_args__ = (UniqueConstraint("business_id", "idempotency_key"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    business_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("businesses.id"), index=True)
+    recipe_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("recipes.id"), index=True)
+    recipe_name: Mapped[str] = mapped_column(String(160))
+    output_product_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("products.id"))
+    batches: Mapped[Decimal] = mapped_column(Numeric(20, 6))
+    output_quantity: Mapped[Decimal] = mapped_column(Numeric(20, 6))
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    observation: Mapped[str | None] = mapped_column(Text)
+    idempotency_key: Mapped[str] = mapped_column(String(120))
 
 
 class StockBalance(Base):
@@ -319,6 +387,7 @@ class InventoryShiftItem(Base):
     presentation_name: Mapped[str] = mapped_column(String(100))
     factor_used: Mapped[Decimal] = mapped_column(Numeric(20, 6))
     dispatched_quantity: Mapped[Decimal] = mapped_column(Numeric(20, 6))
+    dispatch_operation_key: Mapped[str | None] = mapped_column(String(120), index=True)
     transformation_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("product_transformations.id")
     )
@@ -332,9 +401,13 @@ class InventoryShiftItem(Base):
     remaining_quantity: Mapped[Decimal | None] = mapped_column(Numeric(20, 6))
     returned_quantity: Mapped[Decimal | None] = mapped_column(Numeric(20, 6))
     reusable_quantity: Mapped[Decimal | None] = mapped_column(Numeric(20, 6))
+    reuse_product_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("products.id"))
     reuse_destination: Mapped[str | None] = mapped_column(String(160))
     loss_quantity: Mapped[Decimal | None] = mapped_column(Numeric(20, 6))
     consumed_quantity: Mapped[Decimal | None] = mapped_column(Numeric(20, 6))
+    sales_breakdown: Mapped[list[dict] | None] = mapped_column(JSON)
+    expected_remaining_quantity: Mapped[Decimal | None] = mapped_column(Numeric(20, 6))
+    stock_difference: Mapped[Decimal | None] = mapped_column(Numeric(20, 6))
     loss_reason: Mapped[str | None] = mapped_column(String(200))
     close_observation: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)

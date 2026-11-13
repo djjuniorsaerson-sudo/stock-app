@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
-from app.api import admin, auth, catalogs, inventory, shifts
+from app.api import admin, auth, catalogs, inventory, recipes, shifts
 from app.api.deps import Db
 from app.core.config import settings
 
@@ -26,6 +26,7 @@ app.include_router(admin.router, prefix="/api")
 app.include_router(catalogs.router, prefix="/api")
 app.include_router(inventory.router, prefix="/api")
 app.include_router(shifts.router, prefix="/api")
+app.include_router(recipes.router, prefix="/api")
 
 
 @app.get("/api/health/live", tags=["Salud"])

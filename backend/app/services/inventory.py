@@ -103,6 +103,11 @@ def create_movement(
     if existing:
         return existing
     product = _product(db, user.business_id, payload.product_id)
+    if kind == MovementType.ENTRY and product.production_only:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "Este producto se genera mediante producción y no admite entradas manuales",
+        )
     if kind == MovementType.LOSS and not product.allow_loss:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY,

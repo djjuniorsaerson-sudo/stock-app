@@ -22,7 +22,7 @@ import { api, formatDate, formatQty, idempotencyKey } from '../lib/api'
 import type { InventoryShift, LossReason, Presentation, Product, ProductTransformation, StockRow, Unit } from '../types'
 
 type OpenLine = { id: string; productId: string; presentationId: string; transformationId: string; quantity: string }
-type CloseLine = { shiftItemId: string; remaining: string; reusable: string; reuseDestination: string; loss: string; reason: string; observation: string; actualOutput: string }
+type CloseLine = { shiftItemId: string; remaining: string; reusable: string; reuseProductId: string; loss: string; reason: string; observation: string; actualOutput: string; sales: Record<string, string> }
 
 const todayArgentina = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Buenos_Aires' }).format(new Date())
 const suggestedShiftPeriod = () => {
@@ -49,6 +49,7 @@ export function Shifts() {
   const [units, setUnits] = useState<Unit[]>([])
   const [loading, setLoading] = useState(true)
   const [opening, setOpening] = useState(false)
+  const [addingToShift, setAddingToShift] = useState<InventoryShift | null>(null)
   const [shiftPickerOpen, setShiftPickerOpen] = useState(false)
   const [pendingProductId, setPendingProductId] = useState<string | undefined>()
   const [openStep, setOpenStep] = useState<1 | 2>(1)
@@ -65,6 +66,8 @@ export function Shifts() {
   const [openKey, setOpenKey] = useState(idempotencyKey())
   const [closeKey, setCloseKey] = useState(idempotencyKey())
   const [busy, setBusy] = useState(false)
+  const [reuseCreating, setReuseCreating] = useState(false)
+  const [reuseCreator, setReuseCreator] = useState<{ itemId: string; name: string } | null>(null)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
 
@@ -119,6 +122,7 @@ export function Shifts() {
   }, [openLines, presentations, products, stockByProduct])
 
   function showOpening(productId?: string, shiftName = suggestedShiftName()) {
+    setAddingToShift(null)
     setName(shiftName)
     setBusinessDate(todayArgentina())
     setObservation('')
@@ -131,6 +135,26 @@ export function Shifts() {
     setError('')
     setSuccess('')
     setOpening(true)
+  }
+
+  function showAdding(shift: InventoryShift) {
+    setAddingToShift(shift)
+    setName(shift.name)
+    setBusinessDate(shift.business_date)
+    setObservation('')
+    setOpenLines([])
+    setProductSearch('')
+    setDraftLine(null)
+    setOpenStep(1)
+    setOpenKey(idempotencyKey())
+    setError('')
+    setSuccess('')
+    setOpening(true)
+  }
+
+  function hideOpening() {
+    setOpening(false)
+    setAddingToShift(null)
   }
 
   function requestOpening(productId?: string) {
@@ -148,16 +172,57 @@ export function Shifts() {
 
   function showClosing(shift: InventoryShift) {
     setClosing(shift)
-    setCloseLines(shift.items.map((item) => ({ shiftItemId: item.id, remaining: '', reusable: '0', reuseDestination: '', loss: '0', reason: '', observation: '', actualOutput: '' })))
+    setCloseLines(shift.items.map((item) => ({ shiftItemId: item.id, remaining: '', reusable: '0', reuseProductId: '', loss: '0', reason: '', observation: '', actualOutput: '', sales: {} })))
     setCloseStep(1)
     setObservation('')
     setCloseKey(idempotencyKey())
     setError('')
     setSuccess('')
+    setReuseCreator(null)
   }
 
   function updateCloseLine(id: string, changes: Partial<CloseLine>) {
     setCloseLines((lines) => lines.map((line) => line.shiftItemId === id ? { ...line, ...changes } : line))
+  }
+
+  function updateSale(shiftItemId: string, presentationId: string, quantity: string) {
+    setCloseLines((lines) => lines.map((line) => line.shiftItemId === shiftItemId
+      ? { ...line, sales: { ...line.sales, [presentationId]: quantity } }
+      : line))
+  }
+
+  async function createReuseProduct(item: InventoryShift['items'][number]) {
+    const source = products.find((product) => product.id === item.product_id)
+    const productName = reuseCreator?.name.trim() ?? ''
+    if (!source || !productName) return
+    const slug = productName.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) || 'PRODUCTO'
+    setReuseCreating(true)
+    setError('')
+    try {
+      const created = await api<Product>('/products', {
+        method: 'POST',
+        body: JSON.stringify({
+          internal_code: `REU-${slug}-${Date.now().toString().slice(-6)}`,
+          name: productName,
+          description: `Producto reutilizado de ${source.name}.`,
+          category_id: source.category_id,
+          base_unit_id: source.base_unit_id,
+          minimum_stock: null,
+          allow_return_to_stock: true,
+          allow_reusable: false,
+          allow_loss: true,
+          presentations: [],
+          transformations: [],
+        }),
+      })
+      setProducts((current) => [...current, created].sort((a, b) => a.name.localeCompare(b.name)))
+      updateCloseLine(item.id, { reuseProductId: created.id })
+      setReuseCreator(null)
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'No se pudo crear el producto reutilizado')
+    } finally {
+      setReuseCreating(false)
+    }
   }
 
   const openForms = openLines.map((line) => `${line.productId}:${line.presentationId || 'individual'}`)
@@ -215,16 +280,20 @@ export function Shifts() {
     setBusy(true)
     setError('')
     try {
-      await api('/shifts', {
+      await api(addingToShift ? `/shifts/${addingToShift.id}/items` : '/shifts', {
         method: 'POST',
-        body: JSON.stringify({
+        body: JSON.stringify(addingToShift ? {
+          observation: observation || null,
+          idempotency_key: openKey,
+          items: openLines.map((line) => ({ product_id: line.productId, presentation_id: line.presentationId || null, transformation_id: line.transformationId || null, quantity: line.quantity })),
+        } : {
           name: name.trim(), business_date: businessDate, observation: observation || null,
           idempotency_key: openKey,
           items: openLines.map((line) => ({ product_id: line.productId, presentation_id: line.presentationId || null, transformation_id: line.transformationId || null, quantity: line.quantity })),
         }),
       })
-      setOpening(false)
-      setSuccess('Mercadería enviada a cocina.')
+      hideOpening()
+      setSuccess(addingToShift ? `Productos agregados a ${addingToShift.name}.` : 'Mercadería enviada a cocina.')
       await load()
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'No se pudo comenzar la producción')
@@ -237,12 +306,16 @@ export function Shifts() {
     const remaining = Number(line.remaining)
     const reusable = Number(line.reusable || 0)
     const loss = Number(line.loss || 0)
+    const sold = presentations
+      .filter((item) => item.product_id === shiftItem.product_id && item.active && item.use_for_sale)
+      .reduce((total, item) => total + Number(line.sales[item.id] || 0) * Number(item.conversion_factor), 0)
     if (line.remaining === '') return 'Contá cuánto quedó al final.'
     if (![remaining, reusable, loss].every(Number.isFinite)) return 'Usá cantidades válidas.'
     if (remaining < 0 || remaining > Number(shiftItem.dispatched_quantity)) return 'El sobrante no puede superar lo enviado.'
+    if (sold > Number(shiftItem.dispatched_quantity)) return 'Lo vendido no puede superar lo enviado a cocina.'
     if (reusable < 0 || loss < 0 || reusable + loss > remaining) return 'Reutilización y descarte no pueden superar el sobrante.'
     if (remaining - reusable - loss > 0 && !product?.allow_return_to_stock) return 'Este producto no vuelve al depósito. Marcá el sobrante como reutilizado o descartado.'
-    if (reusable > 0 && !line.reuseDestination.trim()) return 'Indicá para qué se reutiliza.'
+    if (reusable > 0 && !line.reuseProductId) return 'Elegí el producto que recibe la reutilización.'
     if (loss > 0 && !line.reason) return 'Elegí el motivo del descarte.'
     if (shiftItem.requires_actual_output && line.actualOutput === '') return 'Indicá cuánto se obtuvo en la producción.'
     if (line.actualOutput !== '' && (!Number.isFinite(Number(line.actualOutput)) || Number(line.actualOutput) < 0)) return 'El resultado de producción debe ser una cantidad válida.'
@@ -266,10 +339,13 @@ export function Shifts() {
           items: closeLines.map((line) => ({
             shift_item_id: line.shiftItemId, remaining_quantity: line.remaining,
             reusable_quantity: line.reusable || '0',
-            reuse_destination: line.reuseDestination.trim() || null,
+            reuse_product_id: line.reuseProductId || null,
             loss_quantity: line.loss || '0', loss_reason: line.reason || null,
             observation: line.observation || null,
             actual_output_quantity: line.actualOutput || null,
+            sales: Object.entries(line.sales)
+              .filter(([, quantity]) => Number(quantity) > 0)
+              .map(([presentationId, quantity]) => ({ presentation_id: presentationId, quantity })),
           })),
         }),
       })
@@ -293,7 +369,10 @@ export function Shifts() {
             <article key={shift.id} className="overflow-hidden rounded-xl border border-blue-200 bg-white shadow-quiet">
               <div className="flex flex-col gap-3 border-b border-blue-100 bg-blue-50/60 px-5 py-4 sm:flex-row sm:items-center">
                 <div className="flex items-start gap-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-blue-100 text-blue-700"><ChefHat size={21}/></span><div><div className="flex flex-wrap items-center gap-2"><h3 className="font-bold">{shift.name}</h3><span className="rounded-md bg-blue-100 px-2 py-1 text-[11px] font-bold uppercase text-blue-800">En preparación</span></div><p className="mt-1 text-xs text-slate-500">Comenzó {formatDate(shift.opened_at)}</p></div></div>
-                {can('shifts.close') && <button className="btn-primary sm:ml-auto" onClick={() => showClosing(shift)}>Cerrar turno <ArrowRight size={16} /></button>}
+                <div className="flex flex-wrap gap-2 sm:ml-auto">
+                  {can('shifts.create') && <button className="btn-secondary" onClick={() => showAdding(shift)}><Plus size={16} /> Agregar productos</button>}
+                  {can('shifts.close') && <button className="btn-primary" onClick={() => showClosing(shift)}>Cerrar turno <ArrowRight size={16} /></button>}
+                </div>
               </div>
               <div className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3">{shift.items.map((item) => <div key={item.id} className="rounded-lg border border-slate-200 bg-slate-50 p-4"><p className="font-bold">{item.product_name}</p><p className="mt-2 text-lg font-bold text-blue-700">{formatQty(item.dispatched_quantity)} {item.unit} <span className="text-sm font-normal text-slate-500">en cocina</span></p><p className="mt-1 text-xs text-slate-500">Se enviaron {formatQty(item.dispatched_original_quantity)} {item.presentation_name}</p>{item.output_name && <p className="mt-3 border-t border-slate-200 pt-3 text-xs font-semibold text-blue-800">Al terminar vas a anotar cuánto obtuviste de {item.output_name}.</p>}</div>)}</div>
             </article>
@@ -325,11 +404,11 @@ export function Shifts() {
       {opening && (
         <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-slate-900/40 p-3 sm:p-6">
           <div role="dialog" aria-modal="true" aria-labelledby="open-shift-title" className="panel my-auto w-full max-w-4xl overflow-hidden">
-            <div className="flex items-start justify-between border-b border-slate-200 px-5 py-4 sm:px-6"><div><h3 id="open-shift-title" className="text-lg font-bold">Enviar mercadería a cocina</h3><p className="mt-1 text-sm text-slate-500">Paso {openStep} de 2 · {openStep === 1 ? 'Elegir cantidades' : 'Revisar lo que sale'}</p></div><button aria-label="Cerrar" className="p-2" onClick={() => setOpening(false)}><X size={20} /></button></div>
+            <div className="flex items-start justify-between border-b border-slate-200 px-5 py-4 sm:px-6"><div><h3 id="open-shift-title" className="text-lg font-bold">{addingToShift ? `Agregar productos a ${addingToShift.name}` : 'Enviar mercadería a cocina'}</h3><p className="mt-1 text-sm text-slate-500">Paso {openStep} de 2 · {openStep === 1 ? 'Elegir cantidades' : 'Revisar lo que sale'}</p></div><button aria-label="Cerrar" className="p-2" onClick={hideOpening}><X size={20} /></button></div>
             <div className="h-1 bg-slate-100"><div className="h-full bg-blue-600 transition-all" style={{ width: `${openStep * 50}%` }}/></div>
             <div className="max-h-[72vh] space-y-5 overflow-y-auto px-5 py-5 sm:px-6">
               {openStep === 1 ? <>
-              <details className="rounded-lg border border-slate-200 px-4 py-3"><summary className="cursor-pointer text-sm font-bold">Nombre y fecha de esta producción</summary><div className="mt-3 grid gap-4 sm:grid-cols-2"><div><label className="label" htmlFor="shift-name">Nombre</label><input id="shift-name" className="field" value={name} onChange={(event) => setName(event.target.value)} /></div><div><label className="label" htmlFor="shift-date">Fecha</label><input id="shift-date" className="field" type="date" value={businessDate} onChange={(event) => setBusinessDate(event.target.value)} /></div></div></details>
+              {!addingToShift && <details className="rounded-lg border border-slate-200 px-4 py-3"><summary className="cursor-pointer text-sm font-bold">Nombre y fecha de esta producción</summary><div className="mt-3 grid gap-4 sm:grid-cols-2"><div><label className="label" htmlFor="shift-name">Nombre</label><input id="shift-name" className="field" value={name} onChange={(event) => setName(event.target.value)} /></div><div><label className="label" htmlFor="shift-date">Fecha</label><input id="shift-date" className="field" type="date" value={businessDate} onChange={(event) => setBusinessDate(event.target.value)} /></div></div></details>}
               <div className="border-t border-slate-200 pt-5">
                 {!draftLine ? (
                   <div>
@@ -416,7 +495,7 @@ export function Shifts() {
               </> : <div><h4 className="text-xl font-bold">Revisá antes de enviar</h4><p className="mt-1 text-sm text-slate-500">Esto es lo que saldrá del depósito.</p><div className="mt-4 divide-y divide-slate-200 rounded-xl border border-slate-200 bg-slate-50">{openLines.map((line) => { const product = products.find((item) => item.id === line.productId); const presentation = presentations.find((item) => item.id === line.presentationId); const total = Number(line.quantity) * Number(presentation?.conversion_factor ?? 1); const transformation = transformations.find((item) => item.id === line.transformationId); return <div key={line.id} className="p-4"><p className="font-bold">{product?.name}</p><p className="mt-1 text-sm">Salen {formatQty(total)} {stockByProduct[line.productId]?.unit} del depósito.</p>{transformation && <p className="mt-1 text-sm font-semibold text-blue-700">Se usarán para preparar {transformation.output_name}.</p>}</div>})}</div><div className="mt-4 rounded-lg border border-blue-200 bg-blue-50 p-4 text-sm text-blue-950">Cuando termine, tocá <strong>Anotar resultado</strong>. La app te preguntará qué sobró, qué se perdió y cuánto se produjo.</div></div>}
               {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
             </div>
-            <div className="flex justify-between gap-2 border-t border-slate-200 bg-slate-50 px-5 py-4 sm:px-6"><button className="btn-secondary" onClick={() => openStep === 1 ? setOpening(false) : setOpenStep(1)}>{openStep === 1 ? 'Cancelar' : 'Atrás'}</button>{openStep === 1 ? <button className="btn-primary" disabled={openInvalid || Boolean(draftLine)} onClick={() => setOpenStep(2)}>Revisar lo que sale <ArrowRight size={16}/></button> : <button className="btn-primary" disabled={busy} onClick={submitOpening}>{busy ? 'Enviando…' : 'Enviar a cocina'}</button>}</div>
+            <div className="flex justify-between gap-2 border-t border-slate-200 bg-slate-50 px-5 py-4 sm:px-6"><button className="btn-secondary" onClick={() => openStep === 1 ? hideOpening() : setOpenStep(1)}>{openStep === 1 ? 'Cancelar' : 'Atrás'}</button>{openStep === 1 ? <button className="btn-primary" disabled={openInvalid || Boolean(draftLine)} onClick={() => setOpenStep(2)}>Revisar lo que sale <ArrowRight size={16}/></button> : <button className="btn-primary" disabled={busy} onClick={submitOpening}>{busy ? 'Enviando…' : addingToShift ? 'Agregar al turno' : 'Enviar a cocina'}</button>}</div>
           </div>
         </div>
       )}
@@ -428,7 +507,7 @@ export function Shifts() {
             <div className="h-1 bg-slate-100"><div className="h-full bg-emerald-600 transition-all" style={{ width: `${closeStep * 50}%` }}/></div>
             <div className="max-h-[72vh] space-y-4 overflow-y-auto px-5 py-5 sm:px-6">
               {closeStep === 1 ? <>
-              <div className="flex gap-3 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-950"><Info className="mt-0.5 shrink-0" size={17}/><p><strong>Primero contá todo lo que quedó.</strong> Después separá qué vuelve al depósito, qué se reutiliza y qué se descarta.</p></div>
+              <div className="flex gap-3 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-950"><Info className="mt-0.5 shrink-0" size={17}/><p><strong>Primero anotá lo vendido y después pesá o contá lo que quedó.</strong> La app comparará ambas cantidades automáticamente.</p></div>
               {closing.items.map((item) => {
                 const line = closeLines.find((draft) => draft.shiftItemId === item.id)!
                 const remaining = Number(line?.remaining || 0)
@@ -437,8 +516,14 @@ export function Shifts() {
                 const consumed = Number(item.dispatched_quantity) - remaining
                 const returned = Math.max(remaining - reusableQuantity - loss, 0)
                 const projected = Number(stockByProduct[item.product_id]?.quantity ?? 0) + returned
+                const saleForms = presentations.filter((form) => form.product_id === item.product_id && form.active && form.use_for_sale)
+                const soldTotal = saleForms.reduce((total, form) => total + Number(line?.sales[form.id] || 0) * Number(form.conversion_factor), 0)
+                const expectedRemaining = Math.max(Number(item.dispatched_quantity) - soldTotal, 0)
+                const stockDifference = line?.remaining === '' ? null : remaining - expectedRemaining
                 const reusableProduct = Boolean(products.find((product) => product.id === item.product_id)?.allow_reusable)
                 const returnsToStock = Boolean(products.find((product) => product.id === item.product_id)?.allow_return_to_stock)
+                const reuseTargets = products.filter((product) => product.active && product.id !== item.product_id && product.base_unit_id === products.find((source) => source.id === item.product_id)?.base_unit_id)
+                const reuseTarget = products.find((product) => product.id === line?.reuseProductId)
                 return (
                   <section key={item.id} className="overflow-hidden rounded-xl border border-slate-200">
                     <div className="flex flex-col gap-1 border-b border-slate-200 bg-slate-50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
@@ -449,6 +534,12 @@ export function Shifts() {
                       <p className="text-xs font-semibold text-slate-600">En depósito quedaron {formatQty(stockByProduct[item.product_id]?.quantity ?? 0)} {item.unit}</p>
                     </div>
                     <div className="grid gap-4 p-4 lg:grid-cols-3">
+                      {saleForms.length > 0 && <div className="rounded-xl border border-violet-200 bg-violet-50 p-4 lg:col-span-3">
+                        <h5 className="font-bold text-violet-950">¿Cuánto se vendió de cada opción?</h5>
+                        <p className="mt-1 text-xs text-violet-800">Ingresá solamente las cantidades vendidas. La app las convertirá a {item.unit}.</p>
+                        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{saleForms.map((form) => <div key={form.id}><label className="label text-violet-950" htmlFor={`sale-${item.id}-${form.id}`}>{form.name}</label><input id={`sale-${item.id}-${form.id}`} className="field bg-white text-lg font-bold" type="number" min="0" step="1" value={line?.sales[form.id] ?? ''} onChange={(event) => updateSale(item.id, form.id, event.target.value)} placeholder="0"/><p className="mt-1 text-xs text-violet-700">Cada uno descuenta {formatQty(form.conversion_factor)} {item.unit}</p></div>)}</div>
+                        <div className="mt-4 grid gap-2 rounded-lg bg-white p-3 text-sm sm:grid-cols-2"><div><p className="text-xs text-slate-500">Total vendido</p><p className="font-bold text-violet-800">{formatQty(soldTotal)} {item.unit}</p></div><div><p className="text-xs text-slate-500">Deberían quedar</p><p className="font-bold">{formatQty(expectedRemaining)} {item.unit}</p></div></div>
+                      </div>}
                       <div>
                         <label className="label" htmlFor={`remaining-${item.id}`}>¿Cuánto quedó al final?</label>
                         <input id={`remaining-${item.id}`} className="field text-lg font-bold" type="number" min="0" max={item.dispatched_quantity} step="any" value={line?.remaining ?? ''} onChange={(event) => updateCloseLine(item.id, { remaining: event.target.value })} placeholder="0" />
@@ -465,8 +556,10 @@ export function Shifts() {
                         <p className="mt-1 text-xs text-slate-500">Sólo lo que no se puede aprovechar.</p>
                       </div>
                       {reusableProduct && reusableQuantity > 0 && <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 lg:col-span-2">
-                        <label className="label text-blue-950" htmlFor={`reuse-destination-${item.id}`}>¿Para qué se va a reutilizar?</label>
-                        <input id={`reuse-destination-${item.id}`} className="field bg-white" value={line?.reuseDestination ?? ''} onChange={(event) => updateCloseLine(item.id, { reuseDestination: event.target.value })} placeholder="Ej.: Picadillo para empanadas" />
+                        <label className="label text-blue-950" htmlFor={`reuse-product-${item.id}`}>¿En qué producto se convierte?</label>
+                        <div className="flex flex-col gap-2 sm:flex-row"><select id={`reuse-product-${item.id}`} className="field bg-white" value={line?.reuseProductId ?? ''} onChange={(event) => updateCloseLine(item.id, { reuseProductId: event.target.value })}><option value="">Elegir producto</option>{reuseTargets.map((product) => <option key={product.id} value={product.id}>{product.name}</option>)}</select>{can('products.create') && <button type="button" className="btn-secondary shrink-0" onClick={() => setReuseCreator(reuseCreator?.itemId === item.id ? null : { itemId: item.id, name: '' })}><Plus size={16}/>{reuseCreator?.itemId === item.id ? 'Cancelar' : 'Crear nuevo'}</button>}</div>
+                        <p className="mt-2 text-xs text-blue-800">Se sumará como stock de ese producto. Debe usar la misma unidad.</p>
+                        {reuseCreator?.itemId === item.id && <div className="mt-3 rounded-lg border border-blue-200 bg-white p-3"><label className="label" htmlFor={`new-reuse-product-${item.id}`}>Nombre del producto reutilizado</label><div className="flex flex-col gap-2 sm:flex-row"><input id={`new-reuse-product-${item.id}`} className="field" value={reuseCreator.name} onChange={(event) => setReuseCreator({ itemId: item.id, name: event.target.value })} placeholder="Ej.: Picadillo de pollo" autoFocus/><button type="button" className="btn-primary shrink-0" disabled={reuseCreating || !reuseCreator.name.trim()} onClick={() => createReuseProduct(item)}>{reuseCreating ? 'Creando…' : 'Crear y elegir'}</button></div><p className="mt-2 text-xs text-slate-500">La unidad y categoría se copiarán de {item.product_name}.</p></div>}
                       </div>}
                       <div>
                         <label className="label" htmlFor={`reason-${item.id}`}>¿Por qué se descartó? {loss > 0 && <span className="text-red-600">(obligatorio)</span>}</label>
@@ -480,7 +573,8 @@ export function Shifts() {
                         <div><p className="text-xs text-slate-500">Se descarta</p><p className="font-bold text-red-700">{formatQty(loss)} {item.unit}</p></div>
                         <div><p className="text-xs text-slate-500">Quedará en stock</p><p className="font-bold">{formatQty(projected)} {item.unit}</p></div>
                       </div>
-                      {reusableQuantity > 0 && line.reuseDestination.trim() && <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-950 lg:col-span-3"><strong>{formatQty(reusableQuantity)} {item.unit} se guardan para {line.reuseDestination.trim()}.</strong> No vuelven al stock de {item.product_name}.</div>}
+                      {reusableQuantity > 0 && reuseTarget && <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-950 lg:col-span-3"><strong>{formatQty(reusableQuantity)} {item.unit} se suman al stock de {reuseTarget.name}.</strong> No vuelven al stock de {item.product_name}.</div>}
+                      {saleForms.length > 0 && stockDifference !== null && <div className={`rounded-lg border p-3 text-sm font-semibold lg:col-span-3 ${Math.abs(stockDifference) < 0.000001 ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-amber-200 bg-amber-50 text-amber-900'}`}>{Math.abs(stockDifference) < 0.000001 ? 'Perfecto: lo vendido y lo que quedó coinciden.' : stockDifference < 0 ? `Hay un faltante de ${formatQty(Math.abs(stockDifference))} ${item.unit}.` : `Hay ${formatQty(stockDifference)} ${item.unit} más de lo esperado.`}</div>}
                       <div className="lg:col-span-3"><label className="label" htmlFor={`close-note-${item.id}`}>¿Querés aclarar algo? <span className="font-normal text-slate-400">(opcional)</span></label><input id={`close-note-${item.id}`} className="field" value={line?.observation ?? ''} onChange={(event) => updateCloseLine(item.id, { observation: event.target.value })} /></div>
                       {closeLineIssue(line, item) && <p role="alert" className="lg:col-span-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm font-semibold text-red-700">{closeLineIssue(line, item)}</p>}
                     </div>
@@ -496,7 +590,12 @@ export function Shifts() {
                 const loss = Number(line.loss || 0)
                 const used = Number(item.dispatched_quantity) - remaining
                 const returned = remaining - reusableQuantity - loss
-                return <div key={item.id} className="rounded-xl border border-slate-200 bg-slate-50 p-4"><p className="font-bold">{item.product_name}</p><p className="mt-2 text-sm">De {formatQty(item.dispatched_quantity)} {item.unit}: se usaron {formatQty(used)}, vuelven como {item.product_name} {formatQty(returned)}, van a reutilización {formatQty(reusableQuantity)} y se descartan {formatQty(loss)}.</p>{reusableQuantity > 0 && <p className="mt-2 text-sm font-bold text-blue-700">Se guardan para: {line.reuseDestination}.</p>}{item.output_name && <p className="mt-2 text-sm font-bold text-blue-700">Se obtuvieron {formatQty(line.actualOutput)} {item.output_unit} de {item.output_name}.</p>}<p className="mt-2 text-sm font-semibold text-emerald-700"><CheckCircle2 className="mr-1 inline" size={16}/>No queda ninguna cantidad sin explicar.</p></div>
+                const reuseTarget = products.find((product) => product.id === line.reuseProductId)
+                const saleForms = presentations.filter((form) => form.product_id === item.product_id && form.active && form.use_for_sale)
+                const soldTotal = saleForms.reduce((total, form) => total + Number(line.sales[form.id] || 0) * Number(form.conversion_factor), 0)
+                const expectedRemaining = Number(item.dispatched_quantity) - soldTotal
+                const difference = remaining - expectedRemaining
+                return <div key={item.id} className="rounded-xl border border-slate-200 bg-slate-50 p-4"><p className="font-bold">{item.product_name}</p>{saleForms.length > 0 && <div className="mt-2 text-sm"><p>Ventas cargadas: <strong>{formatQty(soldTotal)} {item.unit}</strong>.</p><ul className="mt-1 text-xs text-slate-600">{saleForms.filter((form) => Number(line.sales[form.id] || 0) > 0).map((form) => <li key={form.id}>{formatQty(line.sales[form.id])} × {form.name} = {formatQty(Number(line.sales[form.id]) * Number(form.conversion_factor))} {item.unit}</li>)}</ul><p className={`mt-2 font-semibold ${Math.abs(difference) < 0.000001 ? 'text-emerald-700' : 'text-amber-700'}`}>{Math.abs(difference) < 0.000001 ? 'El sobrante real coincide con las ventas.' : `Diferencia: ${difference < 0 ? '-' : '+'}${formatQty(Math.abs(difference))} ${item.unit}.`}</p></div>}<p className="mt-2 text-sm">De {formatQty(item.dispatched_quantity)} {item.unit}: se usaron {formatQty(used)}, vuelven como {item.product_name} {formatQty(returned)}, van a reutilización {formatQty(reusableQuantity)} y se descartan {formatQty(loss)}.</p>{reusableQuantity > 0 && reuseTarget && <p className="mt-2 text-sm font-bold text-blue-700">Se suman al stock de: {reuseTarget.name}.</p>}{item.output_name && <p className="mt-2 text-sm font-bold text-blue-700">Se obtuvieron {formatQty(line.actualOutput)} {item.output_unit} de {item.output_name}.</p>}<p className="mt-2 text-sm font-semibold text-emerald-700"><CheckCircle2 className="mr-1 inline" size={16}/>No queda ninguna cantidad sin explicar.</p></div>
               })}</div></div>}
               {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
             </div>

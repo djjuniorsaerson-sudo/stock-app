@@ -118,8 +118,16 @@ def test_shift_close_rejects_remaining_above_dispatched(auth_client, seeded):
     assert response.status_code == 422
 
 
-def test_reusable_product_returns_to_stock_for_next_shift(auth_client, seeded):
+def test_reusable_product_becomes_stock_of_its_destination(auth_client, seeded):
     product, _ = setup_chicken_stock(auth_client, seeded)
+    reuse_product = auth_client.post(
+        "/api/products",
+        json={
+            "internal_code": "PIC-POLLO",
+            "name": "Picadillo de pollo",
+            "base_unit_id": str(seeded["unit"].id),
+        },
+    ).json()
     updated = auth_client.put(
         f"/api/products/{product['id']}",
         json={"allow_return_to_stock": False, "allow_reusable": True},
@@ -144,7 +152,7 @@ def test_reusable_product_returns_to_stock_for_next_shift(auth_client, seeded):
                     "shift_item_id": opened["items"][0]["id"],
                     "remaining_quantity": "2",
                     "reusable_quantity": "2",
-                    "reuse_destination": "Picadillo para empanadas",
+                    "reuse_product_id": reuse_product["id"],
                 }
             ],
         },
@@ -154,12 +162,18 @@ def test_reusable_product_returns_to_stock_for_next_shift(auth_client, seeded):
     item = closed.json()["items"][0]
     assert Decimal(item["returned_quantity"]) == Decimal("0")
     assert Decimal(item["reusable_quantity"]) == Decimal("2")
-    assert item["reuse_destination"] == "Picadillo para empanadas"
-    stock = next(
+    assert item["reuse_product_id"] == reuse_product["id"]
+    assert item["reuse_destination"] == "Picadillo de pollo"
+    source_stock = next(
         row for row in auth_client.get("/api/stock").json()
         if row["product_id"] == product["id"]
     )
-    assert Decimal(stock["quantity"]) == Decimal("85")
+    destination_stock = next(
+        row for row in auth_client.get("/api/stock").json()
+        if row["product_id"] == reuse_product["id"]
+    )
+    assert Decimal(source_stock["quantity"]) == Decimal("85")
+    assert Decimal(destination_stock["quantity"]) == Decimal("2")
     assert not any(
         movement["movement_type"] == "SHIFT_RETURN"
         for movement in auth_client.get("/api/movements?page_size=20").json()
@@ -231,6 +245,38 @@ def test_shift_rejects_repeated_product_form(auth_client, seeded):
     assert response.status_code == 422
 
 
+def test_more_products_can_be_added_to_open_shift_once(auth_client, seeded):
+    product, _ = setup_chicken_stock(auth_client, seeded)
+    opened = auth_client.post(
+        "/api/shifts",
+        json={
+            "name": "Turno tarde",
+            "business_date": date.today().isoformat(),
+            "idempotency_key": str(uuid.uuid4()),
+            "items": [{"product_id": product["id"], "quantity": "5"}],
+        },
+    ).json()
+    add_key = str(uuid.uuid4())
+    payload = {
+        "idempotency_key": add_key,
+        "observation": "Se necesitó más pollo",
+        "items": [{"product_id": product["id"], "quantity": "2"}],
+    }
+
+    added = auth_client.post(f"/api/shifts/{opened['id']}/items", json=payload)
+    assert added.status_code == 201
+    assert len(added.json()["items"]) == 2
+    assert sum(
+        Decimal(item["dispatched_quantity"]) for item in added.json()["items"]
+    ) == Decimal("7")
+    assert Decimal(auth_client.get("/api/stock").json()[0]["quantity"]) == Decimal("83")
+
+    repeated = auth_client.post(f"/api/shifts/{opened['id']}/items", json=payload)
+    assert repeated.status_code == 201
+    assert len(repeated.json()["items"]) == 2
+    assert Decimal(auth_client.get("/api/stock").json()[0]["quantity"]) == Decimal("83")
+
+
 def test_shift_records_actual_transformation_result(auth_client, seeded):
     product = auth_client.post(
         "/api/products",
@@ -246,6 +292,11 @@ def test_shift_records_actual_transformation_result(auth_client, seeded):
                     "output_unit_id": str(seeded["unit"].id),
                     "expected_output_quantity": "23",
                     "requires_actual_quantity": True,
+                    "output_sales_forms": [
+                        {"name": "Para 1", "conversion_factor": "0.25"},
+                        {"name": "Para 2", "conversion_factor": "0.45"},
+                        {"name": "Para 4", "conversion_factor": "0.85"},
+                    ],
                 }
             ],
         },
@@ -253,6 +304,12 @@ def test_shift_records_actual_transformation_result(auth_client, seeded):
     transformation = auth_client.get(
         f"/api/product-transformations?product_id={product['id']}"
     ).json()[0]
+    output_forms = auth_client.get(
+        f"/api/presentations?product_id={transformation['output_product_id']}"
+    ).json()
+    assert {item["name"] for item in output_forms} == {"Para 1", "Para 2", "Para 4"}
+    assert all(item["use_for_sale"] for item in output_forms)
+    assert all(not item["use_for_entry"] and not item["use_for_consumption"] for item in output_forms)
     auth_client.post(
         "/api/entries",
         json={
@@ -300,3 +357,64 @@ def test_shift_records_actual_transformation_result(auth_client, seeded):
         if row["product_id"] == transformation["output_product_id"]
     )
     assert Decimal(output_stock["quantity"]) == Decimal("22.5")
+
+
+def test_shift_close_calculates_sales_and_expected_remaining(auth_client, seeded):
+    product = auth_client.post(
+        "/api/products",
+        json={
+            "internal_code": "MAT-COCIDO-VENTA",
+            "name": "Matambre cocido para venta",
+            "base_unit_id": str(seeded["unit"].id),
+            "presentations": [
+                {"name": "Para 1", "conversion_factor": "0.25", "use_for_entry": False, "use_for_consumption": False, "use_for_sale": True},
+                {"name": "Para 2", "conversion_factor": "0.45", "use_for_entry": False, "use_for_consumption": False, "use_for_sale": True},
+                {"name": "Para 4", "conversion_factor": "0.85", "use_for_entry": False, "use_for_consumption": False, "use_for_sale": True},
+            ],
+        },
+    ).json()
+    forms = {
+        item["name"]: item
+        for item in auth_client.get(f"/api/presentations?product_id={product['id']}").json()
+    }
+    auth_client.post(
+        "/api/entries",
+        json={
+            "product_id": product["id"],
+            "quantity": "23",
+            "idempotency_key": str(uuid.uuid4()),
+        },
+    )
+    opened = auth_client.post(
+        "/api/shifts",
+        json={
+            "name": "Venta matambre",
+            "business_date": date.today().isoformat(),
+            "idempotency_key": str(uuid.uuid4()),
+            "items": [{"product_id": product["id"], "quantity": "23"}],
+        },
+    ).json()
+
+    closed = auth_client.post(
+        f"/api/shifts/{opened['id']}/close",
+        json={
+            "idempotency_key": str(uuid.uuid4()),
+            "items": [
+                {
+                    "shift_item_id": opened["items"][0]["id"],
+                    "remaining_quantity": "12.65",
+                    "sales": [
+                        {"presentation_id": forms["Para 1"]["id"], "quantity": "10"},
+                        {"presentation_id": forms["Para 2"]["id"], "quantity": "8"},
+                        {"presentation_id": forms["Para 4"]["id"], "quantity": "5"},
+                    ],
+                }
+            ],
+        },
+    )
+
+    assert closed.status_code == 200
+    item = closed.json()["items"][0]
+    assert Decimal(item["expected_remaining_quantity"]) == Decimal("12.65")
+    assert Decimal(item["stock_difference"]) == Decimal("0")
+    assert sum(Decimal(sale["base_quantity"]) for sale in item["sales_breakdown"]) == Decimal("10.35")
