@@ -32,6 +32,15 @@ const suggestedShiftPeriod = () => {
 const suggestedShiftName = () => `Turno ${suggestedShiftPeriod()}`
 const newOpenLine = (productId = '', presentationId = '', quantity = '', transformationId = ''): OpenLine => ({ id: crypto.randomUUID(), productId, presentationId, transformationId, quantity })
 const formatBusinessDate = (value: string) => new Intl.DateTimeFormat('es-AR').format(new Date(`${value}T12:00:00`))
+const decimalInput = (value: string | number) => String(value).replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1')
+const formatAmount = (value: string | number, unit: string | null | undefined) => {
+  const quantity = Number(value)
+  const normalizedUnit = (unit ?? '').trim().toLowerCase()
+  const base = `${formatQty(quantity)} ${unit ?? ''}`.trim()
+  return ['g', 'gr', 'gramo', 'gramos'].includes(normalizedUnit)
+    ? `${base} (${formatQty(quantity / 1000)} kg)`
+    : base
+}
 const shiftOptions = [
   { period: 'mañana' as const, label: 'Mañana', detail: 'Primer turno del día', Icon: Sunrise },
   { period: 'tarde' as const, label: 'Tarde', detail: 'Segundo turno del día', Icon: Sun },
@@ -121,6 +130,13 @@ export function Shifts() {
     return Object.values(grouped)
   }, [openLines, presentations, products, stockByProduct])
 
+  function quantityToControl(productId: string) {
+    const product = products.find((item) => item.id === productId)
+    const unit = units.find((item) => item.id === product?.base_unit_id)
+    const measuredContinuously = ['masa', 'peso', 'weight', 'volumen', 'volume'].includes(unit?.unit_type.toLowerCase() ?? '')
+    return measuredContinuously ? decimalInput(stockByProduct[productId]?.quantity ?? '') : ''
+  }
+
   function showOpening(productId?: string, shiftName = suggestedShiftName()) {
     setAddingToShift(null)
     setName(shiftName)
@@ -129,7 +145,7 @@ export function Shifts() {
     setOpenLines([])
     setProductSearch('')
     const productTransformations = transformations.filter((item) => item.source_product_id === productId && item.active)
-    setDraftLine(productId ? newOpenLine(productId, '', '', productTransformations.length === 1 ? productTransformations[0].id : '') : null)
+    setDraftLine(productId ? newOpenLine(productId, '', quantityToControl(productId), productTransformations.length === 1 ? productTransformations[0].id : '') : null)
     setOpenStep(1)
     setOpenKey(idempotencyKey())
     setError('')
@@ -172,7 +188,7 @@ export function Shifts() {
 
   function showClosing(shift: InventoryShift) {
     setClosing(shift)
-    setCloseLines(shift.items.map((item) => ({ shiftItemId: item.id, remaining: '', reusable: '0', reuseProductId: '', loss: '0', reason: '', observation: '', actualOutput: '', sales: {} })))
+    setCloseLines(shift.items.map((item) => ({ shiftItemId: item.id, remaining: item.output_name ? '0' : '', reusable: '0', reuseProductId: '', loss: '0', reason: '', observation: '', actualOutput: '', sales: {} })))
     setCloseStep(1)
     setObservation('')
     setCloseKey(idempotencyKey())
@@ -243,6 +259,8 @@ export function Shifts() {
   const suggestedProducts = matchingProducts.filter((product) => product.allow_reusable || productionProductIds.has(product.id))
   const visibleProducts = showAllProducts || productSearch.trim() || suggestedProducts.length === 0 ? matchingProducts : suggestedProducts
   const draftProduct = products.find((product) => product.id === draftLine?.productId)
+  const draftUnit = units.find((unit) => unit.id === draftProduct?.base_unit_id)
+  const draftUsesContinuousUnit = ['masa', 'peso', 'weight', 'volumen', 'volume'].includes(draftUnit?.unit_type.toLowerCase() ?? '')
   const draftPresentations = presentations.filter((item) => item.product_id === draftLine?.productId && item.active && item.use_for_consumption !== false)
   const draftTransformations = transformations.filter((item) => item.source_product_id === draftLine?.productId && item.active)
   const draftTransformation = draftTransformations.find((item) => item.id === draftLine?.transformationId)
@@ -262,7 +280,8 @@ export function Shifts() {
     const used = new Set(openLines.filter((line) => line.productId === productId).map((line) => line.presentationId || 'individual'))
     const availablePresentation = presentations.find((item) => item.product_id === productId && item.active && item.use_for_consumption !== false && !used.has(item.id))
     const productTransformations = transformations.filter((item) => item.source_product_id === productId && item.active)
-    setDraftLine(newOpenLine(productId, used.has('individual') ? availablePresentation?.id ?? '' : '', '', productTransformations.length === 1 ? productTransformations[0].id : ''))
+    const presentationId = used.has('individual') ? availablePresentation?.id ?? '' : ''
+    setDraftLine(newOpenLine(productId, presentationId, presentationId ? '' : quantityToControl(productId), productTransformations.length === 1 ? productTransformations[0].id : ''))
   }
 
   function changeDraft(changes: Partial<OpenLine>) {
@@ -451,11 +470,11 @@ export function Shifts() {
                       <div><h4 className="text-lg font-bold">{draftProduct?.name}</h4><p className="text-sm text-slate-500">Disponible: {formatQty(draftAvailable)} {stockByProduct[draftLine.productId]?.unit}</p></div>
                     </div>
 
-                    <fieldset className="mt-5">
+                    {draftPresentations.length > 0 && <fieldset className="mt-5">
                       <legend className="text-sm font-bold text-slate-800">¿Cómo lo vas a enviar?</legend>
                       <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
                         {[
-                          { id: '', name: 'Individual', factor: 1 },
+                          { id: '', name: draftUsesContinuousUnit ? `Por ${draftUnit?.name ?? 'unidad base'}` : 'Individual', factor: 1 },
                           ...draftPresentations.map((item) => ({ id: item.id, name: item.name, factor: Number(item.conversion_factor) })),
                         ].map((form) => {
                           const used = openForms.includes(`${draftLine.productId}:${form.id || 'individual'}`)
@@ -463,17 +482,18 @@ export function Shifts() {
                            return <button key={form.id || 'individual'} type="button" disabled={used} onClick={() => changeDraft({ presentationId: form.id })} className={`rounded-lg border px-3 py-3 text-left transition ${selected ? 'border-brand-600 bg-brand-50 ring-1 ring-brand-600' : 'border-slate-200 bg-white hover:border-brand-300'} disabled:cursor-not-allowed disabled:opacity-45`}><span className="block text-sm font-bold">{form.name}</span><span className="mt-0.5 block text-xs text-slate-500">Contiene {formatQty(form.factor)} {stockByProduct[draftLine.productId]?.unit}</span>{used && <span className="mt-1 block text-[11px] font-semibold text-slate-500">Ya agregada</span>}</button>
                         })}
                       </div>
-                    </fieldset>
+                    </fieldset>}
 
                     {draftTransformations.length > 0 && <fieldset className="mt-5"><legend className="text-sm font-bold text-slate-800">¿Qué vas a preparar?</legend><div className="mt-2 grid gap-2 sm:grid-cols-2">{draftTransformations.map((item) => { const outputUnit = units.find((unit) => unit.id === item.output_unit_id); const selected = draftLine.transformationId === item.id; return <button key={item.id} type="button" onClick={() => changeDraft({ transformationId: item.id })} className={`rounded-lg border px-3 py-3 text-left ${selected ? 'border-blue-600 bg-blue-50 ring-1 ring-blue-600' : 'border-slate-200 bg-white'}`}><span className="block text-sm font-bold">{item.output_name}</span><span className="mt-1 block text-xs text-slate-500">{item.expected_output_quantity ? `Como referencia: ${formatQty(item.input_quantity)} ${stockByProduct[draftLine.productId]?.unit} producen cerca de ${formatQty(item.expected_output_quantity)} ${outputUnit?.abbreviation ?? ''}` : 'Al cerrar, vas a anotar cuánto obtuviste.'}</span></button>})}</div></fieldset>}
 
                     <div className="mt-5">
-                      <label className="label" htmlFor="production-quantity">¿Cuántos {draftPresentation?.name?.toLowerCase() ?? 'individuales'}?</label>
+                      <label className="label" htmlFor="production-quantity">{draftPresentation ? `¿Cuántos ${draftPresentation.name.toLowerCase()}?` : draftUsesContinuousUnit ? `¿Cuántos ${draftUnit?.abbreviation ?? ''} vas a controlar en este turno?` : '¿Cuántos individuales?'}</label>
                       <div className="mt-1 flex max-w-xs items-stretch">
                         <button type="button" aria-label="Restar uno" className="grid w-11 place-items-center rounded-l-lg border border-r-0 border-slate-300 bg-white text-slate-700 hover:bg-slate-100" onClick={() => changeDraft({ quantity: String(Math.max(0, Number(draftLine.quantity || 0) - 1)) })}><Minus size={18} /></button>
                         <input id="production-quantity" className="field rounded-none text-center text-lg font-bold" type="number" min="0.000001" step="any" value={draftLine.quantity} onChange={(event) => changeDraft({ quantity: event.target.value })} placeholder="0" />
                         <button type="button" aria-label="Sumar uno" className="grid w-11 place-items-center rounded-r-lg border border-l-0 border-slate-300 bg-white text-slate-700 hover:bg-slate-100" onClick={() => changeDraft({ quantity: String(Number(draftLine.quantity || 0) + 1) })}><Plus size={18} /></button>
                       </div>
+                      {draftUsesContinuousUnit && !draftPresentation && <button type="button" className="mt-2 text-sm font-bold text-brand-700 hover:text-brand-900" onClick={() => changeDraft({ quantity: String(Math.max(draftAvailable - draftCurrentTotal, 0)) })}>Usar todo el stock disponible: {formatQty(Math.max(draftAvailable - draftCurrentTotal, 0))} {draftUnit?.abbreviation}</button>}
                     </div>
 
                     {draftLine.quantity && Number(draftLine.quantity) > 0 && <div className={`mt-4 rounded-lg border p-3 text-sm ${draftDuplicate || draftCurrentTotal + draftBase > draftAvailable ? 'border-red-200 bg-red-50 text-red-800' : 'border-brand-200 bg-brand-50 text-brand-900'}`}>{draftDuplicate ? 'Esta forma ya está agregada. Elegí otra.' : draftCurrentTotal + draftBase > draftAvailable ? `No alcanza el stock. El total sería ${formatQty(draftCurrentTotal + draftBase)} ${stockByProduct[draftLine.productId]?.unit} y hay ${formatQty(draftAvailable)}.` : <><strong>Van a salir {formatQty(draftBase)} {stockByProduct[draftLine.productId]?.unit}</strong><span className="block mt-1">Quedarán {formatQty(draftAvailable - draftCurrentTotal - draftBase)} {stockByProduct[draftLine.productId]?.unit} en el depósito.</span>{draftTransformation && <span className="mt-2 block font-semibold text-blue-800">Al cerrar vas a anotar cuánto obtuviste de {draftTransformation.output_name}{draftExpectedOutput !== null ? ` (se esperan cerca de ${formatQty(draftExpectedOutput)} ${units.find((unit) => unit.id === draftTransformation.output_unit_id)?.abbreviation ?? ''})` : ''}.</span>}</>}</div>}
@@ -507,7 +527,7 @@ export function Shifts() {
             <div className="h-1 bg-slate-100"><div className="h-full bg-emerald-600 transition-all" style={{ width: `${closeStep * 50}%` }}/></div>
             <div className="max-h-[72vh] space-y-4 overflow-y-auto px-5 py-5 sm:px-6">
               {closeStep === 1 ? <>
-              <div className="flex gap-3 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-950"><Info className="mt-0.5 shrink-0" size={17}/><p><strong>Primero anotá lo vendido y después pesá o contá lo que quedó.</strong> La app comparará ambas cantidades automáticamente.</p></div>
+              <div className="flex gap-3 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-950"><Info className="mt-0.5 shrink-0" size={17}/><p>{closing.items.some((item) => item.output_name) ? <><strong>En una transformación se descuenta la materia prima utilizada y se agrega el producto obtenido.</strong> Indicá únicamente cuánto quedó sin transformar.</> : <><strong>Primero anotá lo vendido y después pesá o contá lo que quedó.</strong> La app comparará ambas cantidades automáticamente.</>}</p></div>
               {closing.items.map((item) => {
                 const line = closeLines.find((draft) => draft.shiftItemId === item.id)!
                 const remaining = Number(line?.remaining || 0)
@@ -537,13 +557,13 @@ export function Shifts() {
                       {saleForms.length > 0 && <div className="rounded-xl border border-violet-200 bg-violet-50 p-4 lg:col-span-3">
                         <h5 className="font-bold text-violet-950">¿Cuánto se vendió de cada opción?</h5>
                         <p className="mt-1 text-xs text-violet-800">Ingresá solamente las cantidades vendidas. La app las convertirá a {item.unit}.</p>
-                        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{saleForms.map((form) => <div key={form.id}><label className="label text-violet-950" htmlFor={`sale-${item.id}-${form.id}`}>{form.name}</label><input id={`sale-${item.id}-${form.id}`} className="field bg-white text-lg font-bold" type="number" min="0" step="1" value={line?.sales[form.id] ?? ''} onChange={(event) => updateSale(item.id, form.id, event.target.value)} placeholder="0"/><p className="mt-1 text-xs text-violet-700">Cada uno descuenta {formatQty(form.conversion_factor)} {item.unit}</p></div>)}</div>
-                        <div className="mt-4 grid gap-2 rounded-lg bg-white p-3 text-sm sm:grid-cols-2"><div><p className="text-xs text-slate-500">Total vendido</p><p className="font-bold text-violet-800">{formatQty(soldTotal)} {item.unit}</p></div><div><p className="text-xs text-slate-500">Deberían quedar</p><p className="font-bold">{formatQty(expectedRemaining)} {item.unit}</p></div></div>
+                        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{saleForms.map((form) => <div key={form.id}><label className="label text-violet-950" htmlFor={`sale-${item.id}-${form.id}`}>{form.name}</label><input id={`sale-${item.id}-${form.id}`} className="field bg-white text-lg font-bold" type="number" min="0" step="1" value={line?.sales[form.id] ?? ''} onChange={(event) => updateSale(item.id, form.id, event.target.value)} placeholder="0"/><p className="mt-1 text-xs text-violet-700">Cada uno descuenta {formatAmount(form.conversion_factor, item.unit)}</p></div>)}</div>
+                        <div className="mt-4 grid gap-2 rounded-lg bg-white p-3 text-sm sm:grid-cols-2"><div><p className="text-xs text-slate-500">Total vendido</p><p className="font-bold text-violet-800">{formatAmount(soldTotal, item.unit)}</p></div><div><p className="text-xs text-slate-500">Deberían quedar</p><p className="font-bold">{formatAmount(expectedRemaining, item.unit)}</p></div></div>
                       </div>}
-                      <div>
-                        <label className="label" htmlFor={`remaining-${item.id}`}>¿Cuánto quedó al final?</label>
+                      <div className={item.output_name ? 'rounded-xl border border-amber-200 bg-amber-50 p-4 lg:col-span-3' : ''}>
+                        <label className="label" htmlFor={`remaining-${item.id}`}>{item.output_name ? '¿Cuánto quedó sin transformar?' : '¿Cuánto quedó al final?'}</label>
                         <input id={`remaining-${item.id}`} className="field text-lg font-bold" type="number" min="0" max={item.dispatched_quantity} step="any" value={line?.remaining ?? ''} onChange={(event) => updateCloseLine(item.id, { remaining: event.target.value })} placeholder="0" />
-                        <p className="mt-1 text-xs text-slate-500">Contá todo lo que sobró.{!returnsToStock && ' Este producto no puede volver al depósito.'}</p>
+                        <p className="mt-1 text-xs text-slate-600">{item.output_name ? `Dejá 0 si usaste todo. Anotá solamente ${item.product_name} que quedó sin usar; nunca cargues acá el producto cocido.` : 'Contá todo lo que sobró.'}{!returnsToStock && ' Este producto no puede volver al depósito.'}</p>
                       </div>
                       {reusableProduct && <div>
                         <label className="label" htmlFor={`reusable-${item.id}`}>¿Cuánto va a reutilización?</label>
@@ -565,7 +585,8 @@ export function Shifts() {
                         <label className="label" htmlFor={`reason-${item.id}`}>¿Por qué se descartó? {loss > 0 && <span className="text-red-600">(obligatorio)</span>}</label>
                         <select id={`reason-${item.id}`} className="field" value={line?.reason ?? ''} disabled={loss <= 0} onChange={(event) => updateCloseLine(item.id, { reason: event.target.value })}><option value="">Elegir motivo</option>{lossReasons.map((reason) => <option key={reason.id} value={reason.name}>{reason.name}</option>)}</select>
                       </div>
-                      {item.output_name && <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 lg:col-span-3"><label className="label text-blue-950" htmlFor={`output-${item.id}`}>¿Cuánto obtuviste de {item.output_name}?</label><div className="mt-1 flex max-w-xs items-center gap-2"><input id={`output-${item.id}`} className="field bg-white text-lg font-bold" type="number" min="0" step="any" value={line?.actualOutput ?? ''} onChange={(event) => updateCloseLine(item.id, { actualOutput: event.target.value })} placeholder="0"/><strong className="text-blue-900">{item.output_unit}</strong></div>{item.expected_output_quantity && <p className="mt-2 text-xs text-blue-800">Como referencia, se esperaban cerca de {formatQty(item.expected_output_quantity)} {item.output_unit}. Cargá lo que obtuviste realmente.</p>}</div>}
+                      {item.output_name && <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 lg:col-span-3"><label className="label text-blue-950" htmlFor={`output-${item.id}`}>¿Cuánto obtuviste de {item.output_name}?</label><div className="mt-1 flex max-w-xs items-center gap-2"><input id={`output-${item.id}`} className="field bg-white text-lg font-bold" type="number" min="0" step="any" value={line?.actualOutput ?? ''} onChange={(event) => updateCloseLine(item.id, { actualOutput: event.target.value })} placeholder="0"/><strong className="text-blue-900">{item.output_unit}</strong></div>{line?.actualOutput !== '' && <p className="mt-2 text-sm font-bold text-blue-950">Resultado: {formatAmount(line.actualOutput, item.output_unit)}</p>}{item.expected_output_quantity && <p className="mt-2 text-xs text-blue-800">Como referencia, se esperaban cerca de {formatAmount(item.expected_output_quantity, item.output_unit)}. Cargá lo que obtuviste realmente.</p>}</div>}
+                      {item.output_name && line?.actualOutput !== '' && <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm font-semibold text-emerald-900 lg:col-span-3">Se descontarán {formatQty(Math.max(consumed, 0))} {item.unit} de {item.product_name} y se agregarán {formatAmount(line.actualOutput, item.output_unit)} de {item.output_name}.</div>}
                       <div className={`grid gap-2 rounded-lg bg-slate-50 p-3 text-sm lg:col-span-3 ${reusableProduct ? 'sm:grid-cols-5' : 'sm:grid-cols-4'}`}>
                         <div><p className="text-xs text-slate-500">Se usó</p><p className="font-bold text-blue-700">{formatQty(Math.max(consumed, 0))} {item.unit}</p></div>
                         <div><p className="text-xs text-slate-500">Vuelve como {item.product_name}</p><p className="font-bold text-emerald-700">{formatQty(returned)} {item.unit}</p></div>
@@ -574,7 +595,7 @@ export function Shifts() {
                         <div><p className="text-xs text-slate-500">Quedará en stock</p><p className="font-bold">{formatQty(projected)} {item.unit}</p></div>
                       </div>
                       {reusableQuantity > 0 && reuseTarget && <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-950 lg:col-span-3"><strong>{formatQty(reusableQuantity)} {item.unit} se suman al stock de {reuseTarget.name}.</strong> No vuelven al stock de {item.product_name}.</div>}
-                      {saleForms.length > 0 && stockDifference !== null && <div className={`rounded-lg border p-3 text-sm font-semibold lg:col-span-3 ${Math.abs(stockDifference) < 0.000001 ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-amber-200 bg-amber-50 text-amber-900'}`}>{Math.abs(stockDifference) < 0.000001 ? 'Perfecto: lo vendido y lo que quedó coinciden.' : stockDifference < 0 ? `Hay un faltante de ${formatQty(Math.abs(stockDifference))} ${item.unit}.` : `Hay ${formatQty(stockDifference)} ${item.unit} más de lo esperado.`}</div>}
+                      {saleForms.length > 0 && stockDifference !== null && <div className={`rounded-lg border p-3 text-sm font-semibold lg:col-span-3 ${Math.abs(stockDifference) < 0.000001 ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-amber-200 bg-amber-50 text-amber-900'}`}>{Math.abs(stockDifference) < 0.000001 ? 'Perfecto: lo vendido y lo que quedó coinciden.' : stockDifference < 0 ? `Hay un faltante de ${formatAmount(Math.abs(stockDifference), item.unit)}.` : `Hay ${formatAmount(stockDifference, item.unit)} más de lo esperado.`}</div>}
                       <div className="lg:col-span-3"><label className="label" htmlFor={`close-note-${item.id}`}>¿Querés aclarar algo? <span className="font-normal text-slate-400">(opcional)</span></label><input id={`close-note-${item.id}`} className="field" value={line?.observation ?? ''} onChange={(event) => updateCloseLine(item.id, { observation: event.target.value })} /></div>
                       {closeLineIssue(line, item) && <p role="alert" className="lg:col-span-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm font-semibold text-red-700">{closeLineIssue(line, item)}</p>}
                     </div>
@@ -595,7 +616,7 @@ export function Shifts() {
                 const soldTotal = saleForms.reduce((total, form) => total + Number(line.sales[form.id] || 0) * Number(form.conversion_factor), 0)
                 const expectedRemaining = Number(item.dispatched_quantity) - soldTotal
                 const difference = remaining - expectedRemaining
-                return <div key={item.id} className="rounded-xl border border-slate-200 bg-slate-50 p-4"><p className="font-bold">{item.product_name}</p>{saleForms.length > 0 && <div className="mt-2 text-sm"><p>Ventas cargadas: <strong>{formatQty(soldTotal)} {item.unit}</strong>.</p><ul className="mt-1 text-xs text-slate-600">{saleForms.filter((form) => Number(line.sales[form.id] || 0) > 0).map((form) => <li key={form.id}>{formatQty(line.sales[form.id])} × {form.name} = {formatQty(Number(line.sales[form.id]) * Number(form.conversion_factor))} {item.unit}</li>)}</ul><p className={`mt-2 font-semibold ${Math.abs(difference) < 0.000001 ? 'text-emerald-700' : 'text-amber-700'}`}>{Math.abs(difference) < 0.000001 ? 'El sobrante real coincide con las ventas.' : `Diferencia: ${difference < 0 ? '-' : '+'}${formatQty(Math.abs(difference))} ${item.unit}.`}</p></div>}<p className="mt-2 text-sm">De {formatQty(item.dispatched_quantity)} {item.unit}: se usaron {formatQty(used)}, vuelven como {item.product_name} {formatQty(returned)}, van a reutilización {formatQty(reusableQuantity)} y se descartan {formatQty(loss)}.</p>{reusableQuantity > 0 && reuseTarget && <p className="mt-2 text-sm font-bold text-blue-700">Se suman al stock de: {reuseTarget.name}.</p>}{item.output_name && <p className="mt-2 text-sm font-bold text-blue-700">Se obtuvieron {formatQty(line.actualOutput)} {item.output_unit} de {item.output_name}.</p>}<p className="mt-2 text-sm font-semibold text-emerald-700"><CheckCircle2 className="mr-1 inline" size={16}/>No queda ninguna cantidad sin explicar.</p></div>
+                return <div key={item.id} className="rounded-xl border border-slate-200 bg-slate-50 p-4"><p className="font-bold">{item.product_name}</p>{saleForms.length > 0 && <div className="mt-2 text-sm"><p>Ventas cargadas: <strong>{formatAmount(soldTotal, item.unit)}</strong>.</p><ul className="mt-1 text-xs text-slate-600">{saleForms.filter((form) => Number(line.sales[form.id] || 0) > 0).map((form) => <li key={form.id}>{formatQty(line.sales[form.id])} × {form.name} = {formatAmount(Number(line.sales[form.id]) * Number(form.conversion_factor), item.unit)}</li>)}</ul><p className={`mt-2 font-semibold ${Math.abs(difference) < 0.000001 ? 'text-emerald-700' : 'text-amber-700'}`}>{Math.abs(difference) < 0.000001 ? 'El sobrante real coincide con las ventas.' : `Diferencia: ${difference < 0 ? '-' : '+'}${formatAmount(Math.abs(difference), item.unit)}.`}</p></div>}<p className="mt-2 text-sm">De {formatQty(item.dispatched_quantity)} {item.unit}: se usaron {formatQty(used)}, vuelven como {item.product_name} {formatQty(returned)}, van a reutilización {formatQty(reusableQuantity)} y se descartan {formatQty(loss)}.</p>{reusableQuantity > 0 && reuseTarget && <p className="mt-2 text-sm font-bold text-blue-700">Se suman al stock de: {reuseTarget.name}.</p>}{item.output_name && <p className="mt-2 text-sm font-bold text-blue-700">Se obtuvieron {formatAmount(line.actualOutput, item.output_unit)} de {item.output_name}.</p>}<p className="mt-2 text-sm font-semibold text-emerald-700"><CheckCircle2 className="mr-1 inline" size={16}/>No queda ninguna cantidad sin explicar.</p></div>
               })}</div></div>}
               {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
             </div>

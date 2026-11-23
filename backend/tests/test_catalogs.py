@@ -212,3 +212,40 @@ def test_product_can_be_edited_removed_and_restored_without_losing_it(auth_clien
     restored = auth_client.put(f"/api/products/{product_id}", json={"active": True})
     assert restored.status_code == 200
     assert restored.json()["active"] is True
+
+
+def test_duplicate_product_code_returns_clear_conflict_instead_of_500(auth_client, seeded):
+    payload = {
+        "internal_code": "GAS-COLA",
+        "name": "Gaseosa cola",
+        "base_unit_id": str(seeded["unit"].id),
+        "presentations": [
+            {
+                "name": "Pack de 6",
+                "conversion_factor": "6",
+                "use_for_entry": True,
+                "use_for_consumption": True,
+            },
+            {
+                "name": "Botella",
+                "conversion_factor": "1",
+                "use_for_entry": False,
+                "use_for_consumption": False,
+                "use_for_sale": True,
+            },
+        ],
+    }
+    created = auth_client.post("/api/products", json=payload)
+    assert created.status_code == 201
+
+    duplicate = auth_client.post("/api/products", json={**payload, "name": "Otra gaseosa"})
+    assert duplicate.status_code == 409
+    assert duplicate.json()["detail"] == "Ya existe un producto con ese código"
+
+    removed = auth_client.delete(f"/api/products/{created.json()['id']}")
+    assert removed.status_code == 200
+    inactive_duplicate = auth_client.post(
+        "/api/products", json={**payload, "name": "Gaseosa recreada"}
+    )
+    assert inactive_duplicate.status_code == 409
+    assert "Ver quitados" in inactive_duplicate.json()["detail"]

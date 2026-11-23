@@ -199,12 +199,24 @@ class RecipeIngredientCreate(BaseModel):
     quantity: Decimal = Field(gt=0)
 
 
+class RecipeOutputProductCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=160)
+    base_unit_id: uuid.UUID
+
+
 class RecipeCreate(BaseModel):
     name: str = Field(min_length=2, max_length=160)
-    output_product_id: uuid.UUID
+    output_product_id: uuid.UUID | None = None
+    new_output_product: RecipeOutputProductCreate | None = None
     output_quantity: Decimal = Field(gt=0)
     notes: str | None = Field(default=None, max_length=2000)
     ingredients: list[RecipeIngredientCreate] = Field(min_length=1, max_length=50)
+
+    @model_validator(mode="after")
+    def exactly_one_output_product(self):
+        if bool(self.output_product_id) == bool(self.new_output_product):
+            raise ValueError("Elegí un producto terminado o creá uno nuevo")
+        return self
 
     @field_validator("ingredients")
     @classmethod
@@ -215,8 +227,21 @@ class RecipeCreate(BaseModel):
         return value
 
 
-class RecipeUpdate(RecipeCreate):
+class RecipeUpdate(BaseModel):
+    name: str = Field(min_length=2, max_length=160)
+    output_product_id: uuid.UUID
+    output_quantity: Decimal = Field(gt=0)
+    notes: str | None = Field(default=None, max_length=2000)
+    ingredients: list[RecipeIngredientCreate] = Field(min_length=1, max_length=50)
     active: bool = True
+
+    @field_validator("ingredients")
+    @classmethod
+    def unique_ingredients(cls, value: list[RecipeIngredientCreate]):
+        product_ids = [item.product_id for item in value]
+        if len(product_ids) != len(set(product_ids)):
+            raise ValueError("No se puede repetir un ingrediente")
+        return value
 
 
 class RecipeIngredientOut(ORMModel):
@@ -239,10 +264,26 @@ class RecipeOut(ORMModel):
     ingredients: list[RecipeIngredientOut]
 
 
+class RecipeIngredientUsage(BaseModel):
+    product_id: uuid.UUID
+    quantity: Decimal = Field(gt=0)
+
+
 class RecipeProduceCreate(BaseModel):
-    batches: Decimal = Field(gt=0)
+    quantity_to_produce: Decimal | None = Field(default=None, gt=0)
+    batches: Decimal | None = Field(default=None, gt=0)
+    ingredient_quantities: list[RecipeIngredientUsage] = Field(default_factory=list, max_length=50)
     observation: str | None = Field(default=None, max_length=2000)
     idempotency_key: str = Field(min_length=8, max_length=120)
+
+    @model_validator(mode="after")
+    def production_quantity_or_legacy_batches(self):
+        if bool(self.quantity_to_produce) == bool(self.batches):
+            raise ValueError("Indicá cuánto vas a producir")
+        product_ids = [item.product_id for item in self.ingredient_quantities]
+        if len(product_ids) != len(set(product_ids)):
+            raise ValueError("No se puede repetir un ingrediente")
+        return self
 
 
 class RecipeProductionOut(ORMModel):

@@ -1,3 +1,5 @@
+import re
+import unicodedata
 import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -9,6 +11,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.models import (
     MovementType,
+    MeasurementUnit,
     Product,
     Recipe,
     RecipeIngredient,
@@ -48,8 +51,13 @@ def list_recipes(db: Session, *, user: User, include_inactive: bool = False) -> 
     return list(db.scalars(query.order_by(Recipe.name)).all())
 
 
-def _validated_products(db: Session, user: User, payload: RecipeCreate | RecipeUpdate):
-    output = _product(db, user.business_id, payload.output_product_id)
+def _validated_products(
+    db: Session,
+    user: User,
+    output_product_id: uuid.UUID,
+    payload: RecipeCreate | RecipeUpdate,
+):
+    output = _product(db, user.business_id, output_product_id)
     if output.id in {item.product_id for item in payload.ingredients}:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -62,12 +70,82 @@ def _validated_products(db: Session, user: User, payload: RecipeCreate | RecipeU
     return output, ingredients
 
 
+def _product_code(db: Session, user: User, name: str) -> str:
+    normalized = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
+    stem = re.sub(r"[^A-Z0-9]+", "-", normalized.upper()).strip("-") or "PRODUCTO"
+    base = f"REC-{stem}"[:50]
+    code = base
+    suffix = 2
+    while db.scalar(
+        select(Product.id).where(
+            Product.business_id == user.business_id,
+            Product.internal_code == code,
+        )
+    ):
+        ending = f"-{suffix}"
+        code = f"{base[:50 - len(ending)]}{ending}"
+        suffix += 1
+    return code
+
+
+def _create_output_product(db: Session, user: User, payload: RecipeCreate) -> Product:
+    data = payload.new_output_product
+    if not data:
+        return _product(db, user.business_id, payload.output_product_id)
+    unit = db.scalar(
+        select(MeasurementUnit).where(
+            MeasurementUnit.id == data.base_unit_id,
+            MeasurementUnit.business_id == user.business_id,
+            MeasurementUnit.active.is_(True),
+        )
+    )
+    if not unit:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Unidad de producto inválida")
+    existing = db.scalar(
+        select(Product).where(
+            Product.business_id == user.business_id,
+            Product.active.is_(True),
+            Product.name.ilike(data.name.strip()),
+        )
+    )
+    if existing:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "Ya existe un producto con ese nombre. Elegilo de la lista.",
+        )
+    product = Product(
+        business_id=user.business_id,
+        internal_code=_product_code(db, user, data.name),
+        name=data.name.strip(),
+        description=f"Producto terminado creado desde el recetario: {payload.name.strip()}.",
+        base_unit_id=unit.id,
+        allow_return_to_stock=True,
+        allow_reusable=True,
+        allow_loss=True,
+        production_only=True,
+        created_by_id=user.id,
+    )
+    db.add(product)
+    db.flush()
+    audit(
+        db,
+        business_id=user.business_id,
+        user_id=user.id,
+        action="product.created",
+        entity_type="product",
+        entity_id=str(product.id),
+        details={"created_from_recipe": payload.name.strip()},
+    )
+    return product
+
+
 def create_recipe(db: Session, *, user: User, payload: RecipeCreate) -> Recipe:
-    _validated_products(db, user, payload)
+    output = _create_output_product(db, user, payload)
+    _validated_products(db, user, output.id, payload)
     recipe = Recipe(
         business_id=user.business_id,
         name=payload.name.strip(),
-        output_product_id=payload.output_product_id,
+        output_product_id=output.id,
         output_quantity=payload.output_quantity,
         notes=payload.notes.strip() if payload.notes else None,
         created_by_id=user.id,
@@ -98,7 +176,7 @@ def update_recipe(
     db: Session, *, user: User, recipe_id: uuid.UUID, payload: RecipeUpdate
 ) -> Recipe:
     recipe = get_recipe(db, user=user, recipe_id=recipe_id)
-    _validated_products(db, user, payload)
+    _validated_products(db, user, payload.output_product_id, payload)
     recipe.name = payload.name.strip()
     recipe.output_product_id = payload.output_product_id
     recipe.output_quantity = payload.output_quantity
@@ -143,15 +221,34 @@ def produce_recipe(
     recipe = get_recipe(db, user=user, recipe_id=recipe_id)
     if not recipe.active:
         raise HTTPException(status.HTTP_409_CONFLICT, "La receta está inactiva")
-    batches = Decimal(payload.batches)
+    if payload.quantity_to_produce is not None:
+        output_quantity = Decimal(payload.quantity_to_produce)
+        batches = output_quantity / Decimal(recipe.output_quantity)
+    else:
+        batches = Decimal(payload.batches)
+        output_quantity = Decimal(recipe.output_quantity) * batches
     products = {recipe.output_product.id: recipe.output_product}
     products.update({item.product.id: item.product for item in recipe.ingredients})
     balances = {
         product_id: _locked_balance(db, products[product_id])
         for product_id in sorted(products, key=str)
     }
-    requirements = {
+    estimated_requirements = {
         item.product_id: Decimal(item.quantity) * batches for item in recipe.ingredients
+    }
+    ingredient_ids = set(estimated_requirements)
+    supplied_requirements = {
+        item.product_id: Decimal(item.quantity) for item in payload.ingredient_quantities
+    }
+    unknown_ingredients = set(supplied_requirements) - ingredient_ids
+    if unknown_ingredients:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "La cantidad real contiene un producto que no pertenece a la receta",
+        )
+    requirements = {
+        product_id: supplied_requirements.get(product_id, estimated)
+        for product_id, estimated in estimated_requirements.items()
     }
     shortages = [
         f"{products[product_id].name}: hay {balances[product_id].quantity} y necesitás {required}"
@@ -171,7 +268,7 @@ def produce_recipe(
         recipe_name=recipe.name,
         output_product_id=recipe.output_product_id,
         batches=batches,
-        output_quantity=Decimal(recipe.output_quantity) * batches,
+        output_quantity=output_quantity,
         user_id=user.id,
         occurred_at=occurred_at,
         observation=payload.observation,

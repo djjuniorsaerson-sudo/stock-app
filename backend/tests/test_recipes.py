@@ -98,3 +98,74 @@ def test_recipe_production_rejects_shortage_without_changing_stock(auth_client, 
     }
     assert stock[filling["id"]] == Decimal("1")
     assert stock[empanadas["id"]] == Decimal("0")
+
+
+def test_recipe_can_create_and_fill_its_finished_product(auth_client, seeded):
+    filling = create_product(auth_client, seeded, "PIC-003", "Picadillo para empanadas")
+    add_stock(auth_client, filling["id"], 3)
+
+    created = auth_client.post(
+        "/api/recipes",
+        json={
+            "name": "Empanadas de pollo",
+            "new_output_product": {
+                "name": "Empanada de pollo",
+                "base_unit_id": str(seeded["unit"].id),
+            },
+            "output_quantity": "36",
+            "ingredients": [{"product_id": filling["id"], "quantity": "1"}],
+        },
+    )
+    assert created.status_code == 201
+    recipe = created.json()
+    output = next(
+        item for item in auth_client.get("/api/products").json()
+        if item["id"] == recipe["output_product_id"]
+    )
+    assert output["name"] == "Empanada de pollo"
+    assert output["production_only"] is True
+
+    produced = auth_client.post(
+        f"/api/recipes/{recipe['id']}/produce",
+        json={"batches": "2", "idempotency_key": str(uuid.uuid4())},
+    )
+    assert produced.status_code == 201
+    assert Decimal(produced.json()["output_quantity"]) == Decimal("72")
+    stock = {
+        row["product_id"]: Decimal(row["quantity"])
+        for row in auth_client.get("/api/stock").json()
+    }
+    assert stock[filling["id"]] == Decimal("1")
+    assert stock[output["id"]] == Decimal("72")
+
+
+def test_recipe_scales_to_requested_quantity_and_accepts_real_usage(auth_client, seeded):
+    meat = create_product(auth_client, seeded, "CAR-EMP", "Carne para empanadas")
+    empanadas = create_product(auth_client, seeded, "EMP-VAR", "Empanada de carne")
+    add_stock(auth_client, meat["id"], 20)
+    recipe = auth_client.post(
+        "/api/recipes",
+        json={
+            "name": "Empanadas de carne variables",
+            "output_product_id": empanadas["id"],
+            "output_quantity": "300",
+            "ingredients": [{"product_id": meat["id"], "quantity": "10"}],
+        },
+    ).json()
+
+    produced = auth_client.post(
+        f"/api/recipes/{recipe['id']}/produce",
+        json={
+            "quantity_to_produce": "100",
+            "ingredient_quantities": [{"product_id": meat["id"], "quantity": "3.5"}],
+            "idempotency_key": str(uuid.uuid4()),
+        },
+    )
+    assert produced.status_code == 201
+    assert Decimal(produced.json()["output_quantity"]) == Decimal("100")
+    stock = {
+        row["product_id"]: Decimal(row["quantity"])
+        for row in auth_client.get("/api/stock").json()
+    }
+    assert stock[meat["id"]] == Decimal("16.5")
+    assert stock[empanadas["id"]] == Decimal("100")

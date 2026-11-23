@@ -269,6 +269,16 @@ def close_shift(
                 status.HTTP_422_UNPROCESSABLE_ENTITY,
                 f"Indicá cuánto se obtuvo de {line.output_name}",
             )
+        if (
+            line.output_product_id
+            and close_item.actual_output_quantity is not None
+            and Decimal(close_item.actual_output_quantity) > 0
+            and remaining == dispatched
+        ):
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                f"No se puede obtener {line.output_name} sin descontar {line.product.name}",
+            )
         sales_breakdown = []
         sold_total = Decimal("0")
         for sale in close_item.sales:

@@ -72,7 +72,7 @@ def _get_or_create_output_product(db: Db, *, user, source: Product, name: str, u
         production_only=True,
     )
     db.add(output)
-    db.flush()
+    _flush_unique(db, "No se pudo crear el producto resultante porque su código ya existe")
     audit(
         db,
         business_id=user.business_id,
@@ -117,7 +117,7 @@ def _configure_output_sales_forms(db: Db, *, user, output: Product, forms) -> No
                 created_by_id=user.id,
             )
             db.add(item)
-            db.flush()
+            _flush_unique(db, "Ya existe una forma con ese nombre para el producto resultante")
         audit(
             db,
             business_id=user.business_id,
@@ -132,6 +132,14 @@ def _configure_output_sales_forms(db: Db, *, user, output: Product, forms) -> No
 def _commit_unique(db: Db, message: str):
     try:
         db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, message)
+
+
+def _flush_unique(db: Db, message: str):
+    try:
+        db.flush()
     except IntegrityError:
         db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, message)
@@ -332,13 +340,34 @@ def products(db: Db, user: CurrentUser, include_inactive: bool = False):
 
 @router.post("/products", response_model=ProductOut, status_code=201)
 def create_product(payload: ProductCreate, db: Db, user=Depends(require("products.create"))):
-    if not db.scalar(
+    unit = db.scalar(
         select(MeasurementUnit).where(
             MeasurementUnit.id == payload.base_unit_id,
             MeasurementUnit.business_id == user.business_id,
+            MeasurementUnit.active.is_(True),
+        )
+    )
+    if not unit:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Unidad base inválida")
+    if payload.category_id and not db.scalar(
+        select(Category.id).where(
+            Category.id == payload.category_id,
+            Category.business_id == user.business_id,
+            Category.active.is_(True),
         )
     ):
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Unidad base inválida")
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Categoría inválida")
+    existing_code = db.scalar(
+        select(Product).where(
+            Product.business_id == user.business_id,
+            Product.internal_code == payload.internal_code.strip(),
+        )
+    )
+    if existing_code:
+        detail = "Ya existe un producto con ese código"
+        if not existing_code.active:
+            detail += ". Podés recuperarlo desde «Ver quitados»"
+        raise HTTPException(status.HTTP_409_CONFLICT, detail)
     normalized_names = [presentation.name.strip().casefold() for presentation in payload.presentations]
     if len(normalized_names) != len(set(normalized_names)):
         raise HTTPException(
@@ -369,9 +398,11 @@ def create_product(payload: ProductCreate, db: Db, user=Depends(require("product
             )
 
     product_data = payload.model_dump(exclude={"presentations", "transformations"})
+    product_data["internal_code"] = payload.internal_code.strip()
+    product_data["name"] = payload.name.strip()
     item = Product(business_id=user.business_id, created_by_id=user.id, **product_data)
     db.add(item)
-    db.flush()
+    _flush_unique(db, "Ya existe un producto con ese código")
     audit(
         db,
         business_id=user.business_id,
@@ -387,7 +418,7 @@ def create_product(payload: ProductCreate, db: Db, user=Depends(require("product
             **presentation_data.model_dump(),
         )
         db.add(presentation)
-        db.flush()
+        _flush_unique(db, "Ya existe una forma con ese nombre para este producto")
         audit(
             db,
             business_id=user.business_id,
@@ -412,7 +443,7 @@ def create_product(payload: ProductCreate, db: Db, user=Depends(require("product
             **transformation_data.model_dump(exclude={"output_sales_forms"}),
         )
         db.add(transformation)
-        db.flush()
+        _flush_unique(db, "Ya existe una transformación con ese nombre")
         audit(
             db,
             business_id=user.business_id,

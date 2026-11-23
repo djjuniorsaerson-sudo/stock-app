@@ -24,7 +24,7 @@ type TransformationDraft = {
   outputSalesForms: OutputSaleDraft[]
 }
 
-type OutputSaleDraft = { id: string; name: string; conversionFactor: string }
+type OutputSaleDraft = { id: string; name: string; conversionFactor: string; unitId: string }
 
 type ProductTemplate = 'simple' | 'packaged' | 'weight' | 'transformed'
 
@@ -49,7 +49,37 @@ const newTransformation = (): TransformationDraft => ({
   outputSalesForms: [],
 })
 
-const newOutputSale = (): OutputSaleDraft => ({ id: crypto.randomUUID(), name: '', conversionFactor: '' })
+const newOutputSale = (unitId = ''): OutputSaleDraft => ({ id: crypto.randomUUID(), name: '', conversionFactor: '', unitId })
+
+const unitFamily = (unit?: Unit) => {
+  const value = unit?.unit_type.toLocaleLowerCase('es') ?? ''
+  if (['masa', 'peso', 'weight'].includes(value)) return 'weight'
+  if (['volumen', 'volume'].includes(value)) return 'volume'
+  return value
+}
+
+const unitScale = (unit?: Unit) => {
+  const value = `${unit?.name ?? ''} ${unit?.abbreviation ?? ''}`.toLocaleLowerCase('es')
+  if (/kilogramo|\bkg\b/.test(value)) return 1000
+  if (/gramo|\bgr?\b/.test(value)) return 1
+  if (/mililitro|\bml\b/.test(value)) return 1
+  if (/litro|\bl\b/.test(value)) return 1000
+  return null
+}
+
+const compatibleUnits = (base: Unit | undefined, units: Unit[]) => units.filter((unit) => {
+  if (!unit.active || !base) return false
+  if (unit.id === base.id) return true
+  return unitFamily(unit) === unitFamily(base) && unitScale(unit) !== null && unitScale(base) !== null
+})
+
+const convertedFactor = (value: string, source: Unit | undefined, target: Unit | undefined) => {
+  if (!source || !target || source.id === target.id) return value
+  const sourceScale = unitScale(source)
+  const targetScale = unitScale(target)
+  if (sourceScale === null || targetScale === null) return value
+  return (Number(value) * sourceScale / targetScale).toFixed(12).replace(/\.?0+$/, '')
+}
 
 export function Products() {
   const [products, setProducts] = useState<Product[]>([])
@@ -176,7 +206,7 @@ export function Products() {
       }
     }
     if (step === 3) {
-      const invalid = transformations.some((draft) => !draft.name.trim() || !draft.outputName.trim() || !draft.outputUnitId || draft.outputSalesForms.some((form) => !form.name.trim() || !form.conversionFactor))
+      const invalid = transformations.some((draft) => !draft.name.trim() || !draft.outputName.trim() || !draft.outputUnitId || draft.outputSalesForms.some((form) => !form.name.trim() || !form.conversionFactor || !form.unitId))
       if (invalid) {
         setError('Completá la transformación y las formas de venta del producto resultante.')
         return
@@ -190,7 +220,7 @@ export function Products() {
         return
       }
       if (transformations.length === 0) {
-        if (directSales.some((form) => !form.name.trim() || !form.conversionFactor)) {
+        if (directSales.some((form) => !form.name.trim() || !form.conversionFactor || !form.unitId)) {
           setError('Completá las formas de venta o quitá las que estén vacías.')
           return
         }
@@ -262,7 +292,7 @@ export function Products() {
           })), ...directSales.map((form) => ({
             name: form.name.trim(),
             code: null,
-            conversion_factor: form.conversionFactor,
+            conversion_factor: convertedFactor(form.conversionFactor, units.find((unit) => unit.id === form.unitId), selectedUnit),
             use_for_entry: false,
             use_for_consumption: false,
             use_for_sale: true,
@@ -275,7 +305,7 @@ export function Products() {
             requires_actual_quantity: draft.requiresActualQuantity,
             output_sales_forms: draft.outputSalesForms.map((form) => ({
               name: form.name.trim(),
-              conversion_factor: form.conversionFactor,
+              conversion_factor: convertedFactor(form.conversionFactor, units.find((unit) => unit.id === form.unitId), units.find((unit) => unit.id === draft.outputUnitId)),
             })),
           })),
         }),
@@ -481,7 +511,7 @@ export function Products() {
                   <h4 className="text-xl font-bold">¿Este producto se transforma al cocinarlo?</h4>
                   <p className="mt-1 text-sm text-slate-500">Por ejemplo, bolsitas crudas que se convierten en kilos de matambre cocido.</p>
                   <div className="mt-4 grid gap-3 sm:grid-cols-2"><button type="button" onClick={() => setTransformations([])} className={`rounded-xl border p-5 text-left ${transformations.length === 0 ? 'border-emerald-500 bg-emerald-50' : 'border-slate-200'}`}><strong className="block">No se transforma</strong><span className="mt-1 block text-sm text-slate-500">Se recibe y se usa tal como está.</span></button><button type="button" onClick={() => { setDirectSales([]); if (transformations.length === 0) setTransformations([newTransformation()]) }} className={`rounded-xl border p-5 text-left ${transformations.length > 0 ? 'border-blue-500 bg-blue-50' : 'border-slate-200'}`}><strong className="block">Sí, se transforma</strong><span className="mt-1 block text-sm text-slate-500">Quiero registrar cuánto uso y cuánto obtengo.</span></button></div>
-                  {transformations.length === 0 && <div className="mt-4 rounded-xl border border-violet-200 bg-violet-50 p-4"><div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><div><h5 className="font-bold text-violet-950">¿Cómo se vende {name || 'este producto'}?</h5><p className="mt-1 text-xs text-violet-800">Estas ventas descuentan directamente del stock en {selectedUnit?.name ?? 'la unidad elegida'}.</p></div><button type="button" className="btn-secondary shrink-0" onClick={() => setDirectSales((items) => [...items, newOutputSale()])}><Plus size={16}/>Agregar forma de venta</button></div>{directSales.length === 0 ? <p className="mt-3 rounded-lg bg-white p-3 text-sm text-slate-500">Podés dejarlo vacío si se vende solamente de forma individual.</p> : <div className="mt-3 space-y-3">{directSales.map((form, index) => <div key={form.id} className="grid items-end gap-3 rounded-lg bg-white p-3 sm:grid-cols-[1fr_170px_40px]"><div><label className="label" htmlFor={`direct-sale-name-${form.id}`}>Nombre de la venta</label><input id={`direct-sale-name-${form.id}`} className="field" value={form.name} onChange={(event) => setDirectSales((items) => items.map((item) => item.id === form.id ? { ...item, name: event.target.value } : item))} placeholder="Ej.: Media unidad"/></div><div><label className="label" htmlFor={`direct-sale-factor-${form.id}`}>¿Cuánto descuenta?</label><div className="flex items-center gap-2"><input id={`direct-sale-factor-${form.id}`} className="field" type="number" min="0.000001" step="any" value={form.conversionFactor} onChange={(event) => setDirectSales((items) => items.map((item) => item.id === form.id ? { ...item, conversionFactor: event.target.value } : item))} placeholder="0,5"/><span className="text-xs font-semibold text-violet-800">{selectedUnit?.abbreviation}</span></div></div><button type="button" aria-label={`Quitar venta directa ${index + 1}`} className="grid h-10 w-10 place-items-center rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-700" onClick={() => setDirectSales((items) => items.filter((item) => item.id !== form.id))}><Trash2 size={17}/></button></div>)}</div>}</div>}
+                  {transformations.length === 0 && <div className="mt-4 rounded-xl border border-violet-200 bg-violet-50 p-4"><div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><div><h5 className="font-bold text-violet-950">¿Cómo se vende {name || 'este producto'}?</h5><p className="mt-1 text-xs text-violet-800">Podés cargar cada venta usando una unidad compatible.</p></div><button type="button" className="btn-secondary shrink-0" onClick={() => setDirectSales((items) => [...items, newOutputSale(selectedUnitId)])}><Plus size={16}/>Agregar forma de venta</button></div>{directSales.length === 0 ? <p className="mt-3 rounded-lg bg-white p-3 text-sm text-slate-500">Podés dejarlo vacío si se vende solamente de forma individual.</p> : <div className="mt-3 space-y-3">{directSales.map((form, index) => { const saleUnit = units.find((unit) => unit.id === form.unitId); return <div key={form.id} className="grid items-end gap-3 rounded-lg bg-white p-3 sm:grid-cols-[1fr_140px_170px_40px]"><div><label className="label" htmlFor={`direct-sale-name-${form.id}`}>Nombre de la venta</label><input id={`direct-sale-name-${form.id}`} className="field" value={form.name} onChange={(event) => setDirectSales((items) => items.map((item) => item.id === form.id ? { ...item, name: event.target.value } : item))} placeholder="Ej.: Media unidad"/></div><div><label className="label" htmlFor={`direct-sale-factor-${form.id}`}>Cantidad</label><input id={`direct-sale-factor-${form.id}`} className="field" type="number" min="0.000001" step="any" value={form.conversionFactor} onChange={(event) => setDirectSales((items) => items.map((item) => item.id === form.id ? { ...item, conversionFactor: event.target.value } : item))} placeholder="0,5"/></div><div><label className="label" htmlFor={`direct-sale-unit-${form.id}`}>Unidad</label><select id={`direct-sale-unit-${form.id}`} className="field" value={form.unitId} onChange={(event) => setDirectSales((items) => items.map((item) => item.id === form.id ? { ...item, unitId: event.target.value } : item))}>{compatibleUnits(selectedUnit, units).map((unit) => <option key={unit.id} value={unit.id}>{unit.name} ({unit.abbreviation})</option>)}</select>{form.conversionFactor && saleUnit && selectedUnit && saleUnit.id !== selectedUnit.id && <p className="mt-1 text-xs text-violet-700">Equivale a {formatQty(convertedFactor(form.conversionFactor, saleUnit, selectedUnit))} {selectedUnit.abbreviation}</p>}</div><button type="button" aria-label={`Quitar venta directa ${index + 1}`} className="grid h-10 w-10 place-items-center rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-700" onClick={() => setDirectSales((items) => items.filter((item) => item.id !== form.id))}><Trash2 size={17}/></button></div>})}</div>}</div>}
                   {transformations.length > 0 && <div className="mt-4 space-y-3">
                     {transformations.map((draft, index) => {
                       const outputUnit = units.find((unit) => unit.id === draft.outputUnitId)
@@ -493,8 +523,8 @@ export function Products() {
                           <div className="flex items-end"><p className="rounded-lg border border-blue-200 bg-white p-3 text-sm text-blue-900"><strong>La cantidad se carga al iniciar la producción.</strong> Al cerrarla vas a indicar cuánto obtuviste realmente.</p></div>
                         </div>
                         <div className="mt-4 rounded-xl border border-violet-200 bg-violet-50 p-4">
-                          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><div><h5 className="font-bold text-violet-950">¿Cómo se venderá {draft.outputName || 'el producto resultante'}?</h5><p className="mt-1 text-xs text-violet-800">Estas opciones pertenecen al producto nuevo, medido en {outputUnit?.name ?? 'la unidad que elijas'}.</p></div><button type="button" className="btn-secondary shrink-0" onClick={() => updateTransformation(draft.id, { outputSalesForms: [...draft.outputSalesForms, newOutputSale()] })}><Plus size={16}/>Agregar forma de venta</button></div>
-                          {draft.outputSalesForms.length === 0 ? <p className="mt-3 rounded-lg bg-white p-3 text-sm text-slate-500">Podés dejarlo vacío si este producto no se vende por tamaños.</p> : <div className="mt-3 space-y-3">{draft.outputSalesForms.map((form, formIndex) => <div key={form.id} className="grid items-end gap-3 rounded-lg bg-white p-3 sm:grid-cols-[1fr_170px_40px]"><div><label className="label" htmlFor={`output-sale-name-${form.id}`}>Nombre de la venta</label><input id={`output-sale-name-${form.id}`} className="field" value={form.name} onChange={(event) => updateOutputSale(draft.id, form.id, { name: event.target.value })} placeholder="Ej.: Matambre para 1"/></div><div><label className="label" htmlFor={`output-sale-factor-${form.id}`}>¿Cuánto descuenta?</label><div className="flex items-center gap-2"><input id={`output-sale-factor-${form.id}`} className="field" type="number" min="0.000001" step="any" value={form.conversionFactor} onChange={(event) => updateOutputSale(draft.id, form.id, { conversionFactor: event.target.value })} placeholder="0,25"/><span className="text-xs font-semibold text-violet-800">{outputUnit?.abbreviation}</span></div></div><button type="button" aria-label={`Quitar venta ${formIndex + 1}`} className="grid h-10 w-10 place-items-center rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-700" onClick={() => updateTransformation(draft.id, { outputSalesForms: draft.outputSalesForms.filter((item) => item.id !== form.id) })}><Trash2 size={17}/></button></div>)}</div>}
+                          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><div><h5 className="font-bold text-violet-950">¿Cómo se venderá {draft.outputName || 'el producto resultante'}?</h5><p className="mt-1 text-xs text-violet-800">Elegí la cantidad y su unidad. StockApp la convertirá a {outputUnit?.name ?? 'la unidad del producto'}.</p></div><button type="button" className="btn-secondary shrink-0" onClick={() => updateTransformation(draft.id, { outputSalesForms: [...draft.outputSalesForms, newOutputSale(draft.outputUnitId)] })}><Plus size={16}/>Agregar forma de venta</button></div>
+                          {draft.outputSalesForms.length === 0 ? <p className="mt-3 rounded-lg bg-white p-3 text-sm text-slate-500">Podés dejarlo vacío si este producto no se vende por tamaños.</p> : <div className="mt-3 space-y-3">{draft.outputSalesForms.map((form, formIndex) => { const saleUnit = units.find((unit) => unit.id === form.unitId); return <div key={form.id} className="grid items-end gap-3 rounded-lg bg-white p-3 sm:grid-cols-[1fr_140px_170px_40px]"><div><label className="label" htmlFor={`output-sale-name-${form.id}`}>Nombre de la venta</label><input id={`output-sale-name-${form.id}`} className="field" value={form.name} onChange={(event) => updateOutputSale(draft.id, form.id, { name: event.target.value })} placeholder="Ej.: Matambre para 1"/></div><div><label className="label" htmlFor={`output-sale-factor-${form.id}`}>Cantidad</label><input id={`output-sale-factor-${form.id}`} className="field" type="number" min="0.000001" step="any" value={form.conversionFactor} onChange={(event) => updateOutputSale(draft.id, form.id, { conversionFactor: event.target.value })} placeholder="250"/></div><div><label className="label" htmlFor={`output-sale-unit-${form.id}`}>Unidad</label><select id={`output-sale-unit-${form.id}`} className="field" value={form.unitId} onChange={(event) => updateOutputSale(draft.id, form.id, { unitId: event.target.value })}>{compatibleUnits(outputUnit, units).map((unit) => <option key={unit.id} value={unit.id}>{unit.name} ({unit.abbreviation})</option>)}</select>{form.conversionFactor && saleUnit && outputUnit && saleUnit.id !== outputUnit.id && <p className="mt-1 text-xs text-violet-700">Equivale a {formatQty(convertedFactor(form.conversionFactor, saleUnit, outputUnit))} {outputUnit.abbreviation}</p>}</div><button type="button" aria-label={`Quitar venta ${formIndex + 1}`} className="grid h-10 w-10 place-items-center rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-700" onClick={() => updateTransformation(draft.id, { outputSalesForms: draft.outputSalesForms.filter((item) => item.id !== form.id) })}><Trash2 size={17}/></button></div>})}</div>}
                         </div>
                         {transformations.length > 1 && <button type="button" className="mt-3 text-xs font-bold text-red-700" onClick={() => setTransformations((items) => items.filter((item) => item.id !== draft.id))}>Quitar transformación {index + 1}</button>}
                       </div>
@@ -514,7 +544,7 @@ export function Products() {
                   <div className="mt-5 space-y-4 rounded-xl border border-slate-200 bg-slate-50 p-5">
                     <div><span className="text-xs font-bold uppercase tracking-wide text-slate-500">Producto original</span><p className="mt-1 text-lg font-bold">{name}</p><p className="text-sm text-slate-600">El stock se verá en {selectedUnit?.name ?? 'la unidad elegida'}.</p></div>
                     <div className="border-t border-slate-200 pt-4"><span className="text-xs font-bold uppercase tracking-wide text-slate-500">Cómo se mueve</span>{drafts.length === 0 && directSales.length === 0 ? <p className="mt-1 text-sm">Se carga y descuenta de forma individual.</p> : <ul className="mt-2 space-y-1 text-sm">{drafts.map((draft) => <li key={draft.id}>• 1 {draft.name} equivale a {formatQty(draft.conversionFactor)} {selectedUnit?.name}.</li>)}{directSales.map((form) => <li key={form.id}>• Se vende como {form.name} y descuenta {formatQty(form.conversionFactor)} {selectedUnit?.abbreviation}.</li>)}</ul>}</div>
-                    <div className="border-t border-slate-200 pt-4"><span className="text-xs font-bold uppercase tracking-wide text-slate-500">Producto resultante</span>{transformations.length === 0 ? <p className="mt-1 text-sm">No se transforma.</p> : <><ul className="mt-2 space-y-3 text-sm">{transformations.map((draft) => { const resultUnit = units.find((unit) => unit.id === draft.outputUnitId); return <li key={draft.id}>• <strong>{name}</strong> se transforma en <strong>{draft.outputName}</strong>, medido en {resultUnit?.name}.{draft.outputSalesForms.length > 0 && <span className="mt-1 block pl-3 text-xs text-slate-600">Se venderá como: {draft.outputSalesForms.map((form) => `${form.name} (${formatQty(form.conversionFactor)} ${resultUnit?.abbreviation})`).join(', ')}.</span>}</li> })}</ul><p className="mt-2 text-xs font-semibold text-blue-700">La cantidad usada se indicará al iniciar la producción y el resultado real al cerrarla.</p></>}</div>
+                  <div className="border-t border-slate-200 pt-4"><span className="text-xs font-bold uppercase tracking-wide text-slate-500">Producto resultante</span>{transformations.length === 0 ? <p className="mt-1 text-sm">No se transforma.</p> : <><ul className="mt-2 space-y-3 text-sm">{transformations.map((draft) => { const resultUnit = units.find((unit) => unit.id === draft.outputUnitId); return <li key={draft.id}>• <strong>{name}</strong> se transforma en <strong>{draft.outputName}</strong>, medido en {resultUnit?.name}.{draft.outputSalesForms.length > 0 && <span className="mt-1 block pl-3 text-xs text-slate-600">Se venderá como: {draft.outputSalesForms.map((form) => { const saleUnit = units.find((unit) => unit.id === form.unitId); return `${form.name} (${formatQty(form.conversionFactor)} ${saleUnit?.abbreviation ?? ''})` }).join(', ')}.</span>}</li> })}</ul><p className="mt-2 text-xs font-semibold text-blue-700">La cantidad usada se indicará al iniciar la producción y el resultado real al cerrarla.</p></>}</div>
                     <div className="border-t border-slate-200 pt-4"><span className="text-xs font-bold uppercase tracking-wide text-slate-500">Sobrantes permitidos</span><p className="mt-1 text-sm">{[allowReturn && 'volver al depósito', allowReusable && 'reutilizarse', allowLoss && 'descartarse'].filter(Boolean).join(', ') || 'ninguna opción'}</p></div>
                   </div>
                 </section>}

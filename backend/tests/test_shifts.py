@@ -336,6 +336,27 @@ def test_shift_records_actual_transformation_result(auth_client, seeded):
     item = opened["items"][0]
     assert item["output_name"] == "Matambre cocido"
     assert Decimal(item["expected_output_quantity"]) == Decimal("23")
+    raw_stock = next(
+        row for row in auth_client.get("/api/stock").json()
+        if row["product_id"] == product["id"]
+    )
+    assert Decimal(raw_stock["quantity"]) == Decimal("80")
+
+    invalid = auth_client.post(
+        f"/api/shifts/{opened['id']}/close",
+        json={
+            "idempotency_key": str(uuid.uuid4()),
+            "items": [
+                {
+                    "shift_item_id": item["id"],
+                    "remaining_quantity": "20",
+                    "actual_output_quantity": "22.5",
+                }
+            ],
+        },
+    )
+    assert invalid.status_code == 422
+    assert "sin descontar Matambre crudo" in invalid.json()["detail"]
 
     closed = auth_client.post(
         f"/api/shifts/{opened['id']}/close",
@@ -352,6 +373,11 @@ def test_shift_records_actual_transformation_result(auth_client, seeded):
     )
     assert closed.status_code == 200
     assert Decimal(closed.json()["items"][0]["actual_output_quantity"]) == Decimal("22.5")
+    raw_stock = next(
+        row for row in auth_client.get("/api/stock").json()
+        if row["product_id"] == product["id"]
+    )
+    assert Decimal(raw_stock["quantity"]) == Decimal("80")
     output_stock = next(
         row for row in auth_client.get("/api/stock").json()
         if row["product_id"] == transformation["output_product_id"]
@@ -418,3 +444,73 @@ def test_shift_close_calculates_sales_and_expected_remaining(auth_client, seeded
     assert Decimal(item["expected_remaining_quantity"]) == Decimal("12.65")
     assert Decimal(item["stock_difference"]) == Decimal("0")
     assert sum(Decimal(sale["base_quantity"]) for sale in item["sales_breakdown"]) == Decimal("10.35")
+
+
+def test_shift_close_calculates_matambre_sales_in_grams_exactly(auth_client, seeded):
+    gram = auth_client.post(
+        "/api/units",
+        json={
+            "name": "gramo prueba matambre",
+            "abbreviation": "g-test",
+            "unit_type": "peso",
+            "decimal_places": 0,
+        },
+    ).json()
+    product = auth_client.post(
+        "/api/products",
+        json={
+            "internal_code": "MAT-COCIDO-GRAMOS",
+            "name": "Matambre cocido en gramos",
+            "base_unit_id": gram["id"],
+            "presentations": [
+                {"name": "Para 1", "conversion_factor": "250", "use_for_entry": False, "use_for_consumption": False, "use_for_sale": True},
+                {"name": "Para 2", "conversion_factor": "450", "use_for_entry": False, "use_for_consumption": False, "use_for_sale": True},
+                {"name": "Para 4", "conversion_factor": "850", "use_for_entry": False, "use_for_consumption": False, "use_for_sale": True},
+            ],
+        },
+    ).json()
+    forms = {
+        item["name"]: item
+        for item in auth_client.get(f"/api/presentations?product_id={product['id']}").json()
+    }
+    auth_client.post(
+        "/api/entries",
+        json={
+            "product_id": product["id"],
+            "quantity": "5000",
+            "idempotency_key": str(uuid.uuid4()),
+        },
+    )
+    opened = auth_client.post(
+        "/api/shifts",
+        json={
+            "name": "Venta matambre en gramos",
+            "business_date": date.today().isoformat(),
+            "idempotency_key": str(uuid.uuid4()),
+            "items": [{"product_id": product["id"], "quantity": "5000"}],
+        },
+    ).json()
+
+    closed = auth_client.post(
+        f"/api/shifts/{opened['id']}/close",
+        json={
+            "idempotency_key": str(uuid.uuid4()),
+            "items": [
+                {
+                    "shift_item_id": opened["items"][0]["id"],
+                    "remaining_quantity": "2300",
+                    "sales": [
+                        {"presentation_id": forms["Para 1"]["id"], "quantity": "2"},
+                        {"presentation_id": forms["Para 2"]["id"], "quantity": "3"},
+                        {"presentation_id": forms["Para 4"]["id"], "quantity": "1"},
+                    ],
+                }
+            ],
+        },
+    )
+
+    assert closed.status_code == 200
+    item = closed.json()["items"][0]
+    assert Decimal(item["expected_remaining_quantity"]) == Decimal("2300")
+    assert Decimal(item["stock_difference"]) == Decimal("0")
+    assert sum(Decimal(sale["base_quantity"]) for sale in item["sales_breakdown"]) == Decimal("2700")
