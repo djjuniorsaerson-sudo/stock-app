@@ -3,7 +3,7 @@
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0004_multiple_product_forms_per_shift"
+revision = "0004_shift_product_forms"
 down_revision = "0003_inventory_shifts"
 branch_labels = None
 depends_on = None

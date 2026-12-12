@@ -6,7 +6,7 @@ from alembic import op
 from app.models import ProductTransformation
 
 revision = "0005_product_configuration"
-down_revision = "0004_multiple_product_forms_per_shift"
+down_revision = "0004_shift_product_forms"
 branch_labels = None
 depends_on = None
 
