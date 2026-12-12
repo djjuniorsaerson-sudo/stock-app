@@ -1,0 +1,95 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-stockapp}
+      POSTGRES_USER: ${POSTGRES_USER:-stockapp}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD en Portainer}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - internal
+
+  backend:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    environment:
+      APP_ENV: production
+      APP_NAME: StockApp
+      APP_SECRET_KEY: ${APP_SECRET_KEY:?Defina APP_SECRET_KEY en Portainer}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-stockapp}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-stockapp}
+      OWNER_EMAIL: ${OWNER_EMAIL:?Defina OWNER_EMAIL en Portainer}
+      OWNER_NAME: ${OWNER_NAME:-Propietario}
+      OWNER_PASSWORD: ${OWNER_PASSWORD:?Defina OWNER_PASSWORD en Portainer}
+      BUSINESS_NAME: ${BUSINESS_NAME:-Mi comercio}
+      SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-12}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
+      SESSION_COOKIE_NAME: stockapp_session
+      CSRF_COOKIE_NAME: stockapp_csrf
+      LOGIN_MAX_ATTEMPTS: ${LOGIN_MAX_ATTEMPTS:-5}
+      LOGIN_LOCK_MINUTES: ${LOGIN_LOCK_MINUTES:-15}
+      TIMEZONE: America/Buenos_Aires
+      MOVEMENT_PHOTOS_DIR: /app/data/movement-photos
+      MOVEMENT_PHOTO_MAX_BYTES: ${MOVEMENT_PHOTO_MAX_BYTES:-8388608}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - movement_photos:/app/data/movement-photos
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health/live')"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    networks:
+      - internal
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: /api
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    networks:
+      - internal
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+      frontend:
+        condition: service_healthy
+    ports:
+      - "${STOCKAPP_HTTP_PORT:-8088}:80"
+    volumes:
+      - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./infra/nginx/conf.d:/etc/nginx/conf.d:ro
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    networks:
+      - internal
+
+volumes:
+  postgres_data:
+  movement_photos:
+
+networks:
+  internal:
+    internal: true
