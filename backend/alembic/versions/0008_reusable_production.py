@@ -15,9 +15,15 @@ depends_on = None
 
 
 def upgrade() -> None:
+    existing_columns = {
+        column["name"]
+        for column in sa.inspect(op.get_bind()).get_columns("inventory_shift_items")
+    }
     with op.batch_alter_table("inventory_shift_items") as batch:
-        batch.add_column(sa.Column("reusable_quantity", sa.Numeric(20, 6), nullable=True))
-        batch.add_column(sa.Column("reuse_destination", sa.String(160), nullable=True))
+        if "reusable_quantity" not in existing_columns:
+            batch.add_column(sa.Column("reusable_quantity", sa.Numeric(20, 6), nullable=True))
+        if "reuse_destination" not in existing_columns:
+            batch.add_column(sa.Column("reuse_destination", sa.String(160), nullable=True))
 
 
 def downgrade() -> None:

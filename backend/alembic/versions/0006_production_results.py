@@ -17,7 +17,7 @@ depends_on = None
 def upgrade() -> None:
     inspector = sa.inspect(op.get_bind())
     existing_columns = {column["name"] for column in inspector.get_columns("inventory_shift_items")}
-    existing_foreign_keys = {key.get("name") for key in inspector.get_foreign_keys("inventory_shift_items")}
+    existing_foreign_keys = inspector.get_foreign_keys("inventory_shift_items")
     columns = [
         sa.Column("transformation_id", sa.Uuid(), nullable=True),
         sa.Column("transformation_name", sa.String(length=120), nullable=True),
@@ -31,7 +31,10 @@ def upgrade() -> None:
         for column in columns:
             if column.name not in existing_columns:
                 batch.add_column(column)
-        if "fk_shift_item_transformation" not in existing_foreign_keys:
+        if not any(
+            key.get("constrained_columns") == ["transformation_id"]
+            for key in existing_foreign_keys
+        ):
             batch.create_foreign_key(
                 "fk_shift_item_transformation",
                 "product_transformations",

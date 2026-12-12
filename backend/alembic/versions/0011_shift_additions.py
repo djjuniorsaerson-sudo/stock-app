@@ -15,9 +15,18 @@ depends_on = None
 
 
 def upgrade() -> None:
+    inspector = sa.inspect(op.get_bind())
+    existing_columns = {
+        column["name"] for column in inspector.get_columns("inventory_shift_items")
+    }
+    existing_indexes = {
+        index.get("name") for index in inspector.get_indexes("inventory_shift_items")
+    }
     with op.batch_alter_table("inventory_shift_items") as batch:
-        batch.add_column(sa.Column("dispatch_operation_key", sa.String(120), nullable=True))
-        batch.create_index("ix_inventory_shift_items_dispatch_operation_key", ["dispatch_operation_key"])
+        if "dispatch_operation_key" not in existing_columns:
+            batch.add_column(sa.Column("dispatch_operation_key", sa.String(120), nullable=True))
+        if "ix_inventory_shift_items_dispatch_operation_key" not in existing_indexes:
+            batch.create_index("ix_inventory_shift_items_dispatch_operation_key", ["dispatch_operation_key"])
 
 
 def downgrade() -> None:

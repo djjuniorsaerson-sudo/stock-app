@@ -15,14 +15,24 @@ depends_on = None
 
 
 def upgrade() -> None:
+    inspector = sa.inspect(op.get_bind())
+    existing_columns = {
+        column["name"] for column in inspector.get_columns("inventory_shift_items")
+    }
+    existing_foreign_keys = inspector.get_foreign_keys("inventory_shift_items")
     with op.batch_alter_table("inventory_shift_items") as batch:
-        batch.add_column(sa.Column("reuse_product_id", sa.Uuid(), nullable=True))
-        batch.create_foreign_key(
-            "fk_inventory_shift_items_reuse_product",
-            "products",
-            ["reuse_product_id"],
-            ["id"],
-        )
+        if "reuse_product_id" not in existing_columns:
+            batch.add_column(sa.Column("reuse_product_id", sa.Uuid(), nullable=True))
+        if not any(
+            key.get("constrained_columns") == ["reuse_product_id"]
+            for key in existing_foreign_keys
+        ):
+            batch.create_foreign_key(
+                "fk_inventory_shift_items_reuse_product",
+                "products",
+                ["reuse_product_id"],
+                ["id"],
+            )
 
 
 def downgrade() -> None:
