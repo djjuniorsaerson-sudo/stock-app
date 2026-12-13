@@ -84,6 +84,7 @@ services:
       retries: 10
     networks:
       - internal
+      - public
 
 volumes:
   postgres_data:
@@ -92,3 +93,5 @@ volumes:
 networks:
   internal:
     internal: true
+  public:
+    driver: bridge
