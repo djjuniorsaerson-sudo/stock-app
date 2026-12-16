@@ -5,7 +5,7 @@ import { api, formatQty, idempotencyKey } from '../lib/api'
 import type { Product, Recipe, StockRow, Unit } from '../types'
 
 type IngredientDraft = { id: string; productId: string; quantity: string }
-const newIngredient = (): IngredientDraft => ({ id: crypto.randomUUID(), productId: '', quantity: '' })
+const newIngredient = (): IngredientDraft => ({ id: idempotencyKey(), productId: '', quantity: '' })
 
 export function Recipes() {
   const { can } = useAuth()

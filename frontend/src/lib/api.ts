@@ -25,5 +25,17 @@ export async function api<T>(path:string, options:RequestInit = {}):Promise<T> {
 
 export const formatQty = (value:string|number, decimals=3) => new Intl.NumberFormat('es-AR', { maximumFractionDigits: decimals }).format(Number(value))
 export const formatDate = (value:string|null) => value ? new Intl.DateTimeFormat('es-AR', { dateStyle:'short', timeStyle:'short', timeZone:'America/Buenos_Aires' }).format(new Date(value)) : '—'
-export const idempotencyKey = () => crypto.randomUUID()
+export const idempotencyKey = () => {
+  if (typeof globalThis.crypto?.randomUUID === 'function') return globalThis.crypto.randomUUID()
+
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16))
+    bytes[6] = (bytes[6] & 0x0f) | 0x40
+    bytes[8] = (bytes[8] & 0x3f) | 0x80
+    const hex = Array.from(bytes, (value) => value.toString(16).padStart(2, '0')).join('')
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+  }
+
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`
+}
 

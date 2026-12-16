@@ -30,7 +30,7 @@ const suggestedShiftPeriod = () => {
   return hour < 13 ? 'mañana' : hour < 19 ? 'tarde' : 'noche'
 }
 const suggestedShiftName = () => `Turno ${suggestedShiftPeriod()}`
-const newOpenLine = (productId = '', presentationId = '', quantity = '', transformationId = ''): OpenLine => ({ id: crypto.randomUUID(), productId, presentationId, transformationId, quantity })
+const newOpenLine = (productId = '', presentationId = '', quantity = '', transformationId = ''): OpenLine => ({ id: idempotencyKey(), productId, presentationId, transformationId, quantity })
 const formatBusinessDate = (value: string) => new Intl.DateTimeFormat('es-AR').format(new Date(`${value}T12:00:00`))
 const decimalInput = (value: string | number) => String(value).replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1')
 const formatAmount = (value: string | number, unit: string | null | undefined) => {

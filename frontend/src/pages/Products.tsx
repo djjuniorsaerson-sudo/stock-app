@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { ArrowLeft, ArrowRight, Check, CheckCircle2, EyeOff, Pencil, Plus, Recycle, RotateCcw, Trash2, TriangleAlert, X } from 'lucide-react'
 import { Empty } from '../components/Empty'
-import { api, formatQty } from '../lib/api'
+import { api, formatQty, idempotencyKey } from '../lib/api'
 import type { Category, Presentation, Product, Unit } from '../types'
 
 type PresentationDraft = {
@@ -29,7 +29,7 @@ type OutputSaleDraft = { id: string; name: string; conversionFactor: string; uni
 type StockControl = 'units' | 'weight' | 'volume' | 'other'
 
 const newPresentation = (changes: Partial<PresentationDraft> = {}): PresentationDraft => ({
-  id: crypto.randomUUID(),
+  id: idempotencyKey(),
   name: '',
   code: '',
   conversionFactor: '',
@@ -41,7 +41,7 @@ const newPresentation = (changes: Partial<PresentationDraft> = {}): Presentation
 })
 
 const newTransformation = (): TransformationDraft => ({
-  id: crypto.randomUUID(),
+  id: idempotencyKey(),
   name: '',
   outputName: '',
   outputUnitId: '',
@@ -49,7 +49,7 @@ const newTransformation = (): TransformationDraft => ({
   outputSalesForms: [],
 })
 
-const newOutputSale = (unitId = ''): OutputSaleDraft => ({ id: crypto.randomUUID(), name: '', conversionFactor: '', unitId })
+const newOutputSale = (unitId = ''): OutputSaleDraft => ({ id: idempotencyKey(), name: '', conversionFactor: '', unitId })
 
 const unitFamily = (unit?: Unit) => {
   const value = unit?.unit_type.toLocaleLowerCase('es') ?? ''
