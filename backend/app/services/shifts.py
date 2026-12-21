@@ -149,7 +149,7 @@ def _add_automatic_items(db: Session, *, user: User, shift: InventoryShift) -> i
             select(Product).where(
                 Product.business_id == user.business_id,
                 Product.active.is_(True),
-                Product.auto_add_to_shift.is_(True),
+                Product.control_frequency == "SHIFT",
             ).order_by(Product.name)
         ).all()
     )

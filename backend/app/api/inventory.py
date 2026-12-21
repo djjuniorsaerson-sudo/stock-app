@@ -10,9 +10,17 @@ from sqlalchemy import func, or_, select
 
 from app.api.deps import CurrentUser, Db, permissions_for, require
 from app.models import Category, MovementType, Product, StockBalance, StockMovement
-from app.schemas import CountCreate, CountOut, MovementCreate, MovementOut, ReversalCreate, StockRow
+from app.schemas import (
+    CountCreate,
+    CountOut,
+    MovementCreate,
+    MovementOut,
+    ReversalCreate,
+    StockRow,
+    WeeklyControlCreate,
+)
 from app.services.audit import audit
-from app.services.inventory import create_count, create_movement, reverse_movement
+from app.services.inventory import create_count, create_movement, create_weekly_control, reverse_movement
 from app.services.loss_reasons import active_loss_reason
 from app.services.movement_photos import photo_path, remove_photo, store_movement_photo
 
@@ -29,6 +37,15 @@ def loss(payload: MovementCreate, db: Db, user=Depends(require("losses.create"))
     reason = active_loss_reason(db, user.business_id, payload.reason)
     payload.reason = reason.name
     return create_movement(db, user=user, kind=MovementType.LOSS, payload=payload)
+
+
+@router.post("/weekly-controls", response_model=list[MovementOut], status_code=201)
+def weekly_control(
+    payload: WeeklyControlCreate,
+    db: Db,
+    user=Depends(require("shifts.close")),
+):
+    return create_weekly_control(db, user=user, payload=payload)
 
 
 @router.post("/counts", response_model=CountOut, status_code=201)

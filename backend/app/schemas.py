@@ -98,6 +98,7 @@ class ProductCreate(BaseModel):
     allow_reusable: bool = False
     allow_loss: bool = True
     auto_add_to_shift: bool = False
+    control_frequency: str = Field(default="MANUAL", pattern="^(MANUAL|SHIFT|WEEKLY)$")
     presentations: list["InitialPresentationCreate"] = Field(default_factory=list, max_length=20)
     transformations: list["InitialTransformationCreate"] = Field(default_factory=list, max_length=20)
 
@@ -112,6 +113,7 @@ class ProductUpdate(BaseModel):
     allow_reusable: bool | None = None
     allow_loss: bool | None = None
     auto_add_to_shift: bool | None = None
+    control_frequency: str | None = Field(default=None, pattern="^(MANUAL|SHIFT|WEEKLY)$")
     active: bool | None = None
 
 
@@ -153,6 +155,7 @@ class ProductOut(ORMModel):
     allow_loss: bool
     production_only: bool
     auto_add_to_shift: bool
+    control_frequency: str
     active: bool
 
 
@@ -354,6 +357,35 @@ class MovementOut(ORMModel):
     status: str
     has_photo: bool = False
     shift_id: uuid.UUID | None = None
+
+
+class WeeklyControlItem(BaseModel):
+    product_id: uuid.UUID
+    used_quantity: Decimal = Field(default=Decimal("0"), ge=0)
+    loss_quantity: Decimal = Field(default=Decimal("0"), ge=0)
+    loss_reason: str | None = Field(default=None, max_length=200)
+
+    @model_validator(mode="after")
+    def validate_quantities(self):
+        if not self.used_quantity and not self.loss_quantity:
+            raise ValueError("Indicá cuánto se usó o cuánto se perdió")
+        if self.loss_quantity and not (self.loss_reason or "").strip():
+            raise ValueError("Elegí el motivo de la pérdida")
+        return self
+
+
+class WeeklyControlCreate(BaseModel):
+    items: list[WeeklyControlItem] = Field(min_length=1, max_length=100)
+    observation: str | None = Field(default=None, max_length=2000)
+    idempotency_key: str = Field(min_length=8, max_length=120)
+
+    @field_validator("items")
+    @classmethod
+    def unique_products(cls, value: list[WeeklyControlItem]):
+        product_ids = [item.product_id for item in value]
+        if len(product_ids) != len(set(product_ids)):
+            raise ValueError("No se puede repetir un producto")
+        return value
 
 
 class ShiftOpenItem(BaseModel):

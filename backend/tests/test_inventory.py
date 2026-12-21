@@ -75,6 +75,47 @@ def test_reject_negative_stock(auth_client, seeded):
     assert response.status_code == 409
 
 
+def test_weekly_control_separates_normal_usage_from_loss(auth_client, seeded):
+    product = auth_client.post(
+        "/api/products",
+        json={
+            "internal_code": "DESC-001",
+            "name": "Bandeja descartable",
+            "base_unit_id": str(seeded["unit"].id),
+            "control_frequency": "WEEKLY",
+        },
+    ).json()
+    auth_client.post(
+        "/api/entries",
+        json={
+            "product_id": product["id"],
+            "quantity": "100",
+            "idempotency_key": str(uuid.uuid4()),
+        },
+    )
+
+    response = auth_client.post(
+        "/api/weekly-controls",
+        json={
+            "items": [
+                {
+                    "product_id": product["id"],
+                    "used_quantity": "30",
+                    "loss_quantity": "2",
+                    "loss_reason": "Rotura",
+                }
+            ],
+            "idempotency_key": str(uuid.uuid4()),
+        },
+    )
+
+    assert response.status_code == 201
+    assert {move["movement_type"] for move in response.json()} == {"WEEKLY_USAGE", "LOSS"}
+    assert {move["stock_after"] for move in response.json()} == {"70.000000", "68.000000"}
+    stock = auth_client.get("/api/stock").json()[0]
+    assert stock["quantity"] == "68.000000"
+
+
 def test_presentations_can_be_filtered_by_product(auth_client, seeded):
     product, presentation = create_chicken(auth_client, seeded)
     response = auth_client.get(f"/api/presentations?product_id={product['id']}")

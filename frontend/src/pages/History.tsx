@@ -4,8 +4,8 @@ import { Empty } from '../components/Empty'
 import { api, formatDate, formatQty } from '../lib/api'
 import type { Movement, Product } from '../types'
 
-const movementLabels: Record<string, string> = { INITIAL:'Stock inicial', ENTRY:'Entrada', LOSS:'Pérdida', ADJUSTMENT:'Ajuste', REVERSAL:'Reversión', SHIFT_DISPATCH:'Envío a producción', SHIFT_RETURN:'Devolución de producción', RECIPE_CONSUMPTION:'Ingrediente utilizado', RECIPE_PRODUCTION:'Producción de receta' }
-const movementTone = (type: string) => type === 'ENTRY' || type === 'SHIFT_RETURN' || type === 'RECIPE_PRODUCTION' ? 'text-emerald-700' : type === 'LOSS' || type === 'SHIFT_DISPATCH' || type === 'RECIPE_CONSUMPTION' ? 'text-red-700' : 'text-slate-700'
+const movementLabels: Record<string, string> = { INITIAL:'Stock inicial', ENTRY:'Entrada', LOSS:'Pérdida', ADJUSTMENT:'Ajuste', REVERSAL:'Reversión', SHIFT_DISPATCH:'Envío a producción', SHIFT_RETURN:'Devolución de producción', RECIPE_CONSUMPTION:'Ingrediente utilizado', RECIPE_PRODUCTION:'Producción de receta', WEEKLY_USAGE:'Consumo semanal' }
+const movementTone = (type: string) => type === 'ENTRY' || type === 'SHIFT_RETURN' || type === 'RECIPE_PRODUCTION' ? 'text-emerald-700' : type === 'LOSS' ? 'text-red-700' : type === 'SHIFT_DISPATCH' || type === 'RECIPE_CONSUMPTION' || type === 'WEEKLY_USAGE' ? 'text-blue-700' : 'text-slate-700'
 
 export function History() {
   const [moves, setMoves] = useState<Movement[]>([])

@@ -106,7 +106,7 @@ export function Shifts() {
   const openShifts = shifts.filter((shift) => shift.status === 'OPEN')
   const closedShifts = shifts.filter((shift) => shift.status === 'CLOSED')
   const stockByProduct = useMemo(() => Object.fromEntries(stock.map((item) => [item.product_id, item])), [stock])
-  const automaticProducts = products.filter((product) => product.active && product.auto_add_to_shift)
+  const automaticProducts = products.filter((product) => product.active && (product.control_frequency === 'SHIFT' || (!product.control_frequency && product.auto_add_to_shift)))
   const openSummaries = useMemo(() => {
     const grouped: Record<string, { productId: string; name: string; unit: string; available: number; total: number; parts: string[] }> = {}
     for (const line of openLines) {
@@ -254,7 +254,7 @@ export function Shifts() {
     || openSummaries.some((summary) => summary.total > summary.available)
 
   const matchingProducts = products
-    .filter((product) => product.active && !product.auto_add_to_shift && `${product.name} ${product.internal_code}`.toLowerCase().includes(productSearch.toLowerCase()))
+    .filter((product) => product.active && product.control_frequency !== 'SHIFT' && !(!product.control_frequency && product.auto_add_to_shift) && `${product.name} ${product.internal_code}`.toLowerCase().includes(productSearch.toLowerCase()))
     .sort((a, b) => a.name.localeCompare(b.name))
   const productionProductIds = new Set([
     ...transformations.filter((item) => item.active).map((item) => item.source_product_id),

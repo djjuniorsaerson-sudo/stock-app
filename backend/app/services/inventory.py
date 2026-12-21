@@ -17,8 +17,9 @@ from app.models import (
     StockMovement,
     User,
 )
-from app.schemas import CountCreate, MovementCreate
+from app.schemas import CountCreate, MovementCreate, WeeklyControlCreate
 from app.services.audit import audit
+from app.services.loss_reasons import active_loss_reason
 
 
 @dataclass(frozen=True)
@@ -170,6 +171,103 @@ def create_movement(
         raise
     db.refresh(movement)
     return movement
+
+
+def create_weekly_control(
+    db: Session, *, user: User, payload: WeeklyControlCreate
+) -> list[StockMovement]:
+    keys = [
+        f"{payload.idempotency_key}:{item.product_id}:{kind}"
+        for item in payload.items
+        for kind, quantity in (("used", item.used_quantity), ("loss", item.loss_quantity))
+        if quantity
+    ]
+    existing = list(
+        db.scalars(
+            select(StockMovement).where(
+                StockMovement.business_id == user.business_id,
+                StockMovement.idempotency_key.in_(keys),
+            )
+        ).all()
+    )
+    existing_by_key = {movement.idempotency_key: movement for movement in existing}
+    if len(existing) == len(keys):
+        return [existing_by_key[key] for key in keys]
+
+    movements: list[StockMovement] = []
+    occurred_at = datetime.now(UTC)
+    for item in payload.items:
+        product = _product(db, user.business_id, item.product_id)
+        if product.control_frequency != "WEEKLY":
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                f"{product.name} no está configurado para control semanal",
+            )
+        if item.loss_quantity and not product.allow_loss:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                f"{product.name} no admite pérdidas",
+            )
+
+        loss_reason = None
+        if item.loss_quantity:
+            loss_reason = active_loss_reason(db, user.business_id, item.loss_reason).name
+
+        balance = _locked_balance(db, product)
+        before = Decimal(balance.quantity)
+        total = Decimal(item.used_quantity) + Decimal(item.loss_quantity)
+        if total > before:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                f"No hay stock suficiente de {product.name}",
+            )
+
+        for kind, quantity, reason in (
+            (MovementType.WEEKLY_USAGE, Decimal(item.used_quantity), "Consumo semanal"),
+            (MovementType.LOSS, Decimal(item.loss_quantity), loss_reason),
+        ):
+            if not quantity:
+                continue
+            movement_key = f"{payload.idempotency_key}:{product.id}:{'loss' if kind == MovementType.LOSS else 'used'}"
+            if movement_key in existing_by_key:
+                movements.append(existing_by_key[movement_key])
+                continue
+            movement_before = Decimal(balance.quantity)
+            movement_after = movement_before - quantity
+            movement = StockMovement(
+                business_id=user.business_id,
+                product_id=product.id,
+                movement_type=kind,
+                original_quantity=quantity,
+                presentation_name=product.base_unit.name,
+                factor_used=Decimal("1"),
+                base_quantity=-quantity,
+                stock_before=movement_before,
+                stock_after=movement_after,
+                user_id=user.id,
+                occurred_at=occurred_at,
+                reason=reason,
+                observation=payload.observation,
+                reference="Control semanal",
+                idempotency_key=movement_key,
+            )
+            balance.quantity = movement_after
+            db.add(movement)
+            movements.append(movement)
+
+    db.flush()
+    audit(
+        db,
+        business_id=user.business_id,
+        user_id=user.id,
+        action="inventory.weekly_control",
+        entity_type="stock_movement",
+        details={"products": len(payload.items), "movements": len(movements)},
+    )
+    db.commit()
+    for movement in movements:
+        db.refresh(movement)
+    return movements
 
 
 def create_count(db: Session, *, user: User, payload: CountCreate) -> PhysicalCount:

@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
-import { Archive, BookOpen, Boxes, ChevronDown, ClipboardCheck, History, LayoutDashboard, LogOut, Menu, Moon, MoreHorizontal, PackagePlus, Settings, ShieldCheck, Sun, TimerReset, TriangleAlert, Users, X } from 'lucide-react'
+import { Archive, BookOpen, Boxes, CalendarDays, ChevronDown, ClipboardCheck, History, LayoutDashboard, LogOut, Menu, Moon, MoreHorizontal, PackagePlus, Settings, ShieldCheck, Sun, TimerReset, TriangleAlert, Users, X } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { useTheme } from '../context/ThemeContext'
 
 const principal = [
   ['/','Inicio',LayoutDashboard,null], ['/stock','Stock actual',Boxes,'stock.view'], ['/entradas','Entrada de mercadería',PackagePlus,'entries.create'],
-  ['/turnos','Producción',TimerReset,'shifts.view'], ['/recetas','Recetario',BookOpen,'stock.view'], ['/perdidas','Egreso por pérdida',TriangleAlert,'losses.create'], ['/historial','Historial',History,'movements.view']
+  ['/turnos','Producción',TimerReset,'shifts.view'], ['/control-semanal','Control semanal',CalendarDays,'shifts.close'], ['/recetas','Recetario',BookOpen,'stock.view'], ['/perdidas','Egreso por pérdida',TriangleAlert,'losses.create'], ['/historial','Historial',History,'movements.view']
 ] as const
 const admin = [['/productos','Productos',Archive,'products.create'],['/usuarios','Usuarios',Users,'users.manage'],['/configuracion','Configuración',Settings,'units.manage']] as const
 

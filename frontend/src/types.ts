@@ -1,5 +1,5 @@
 export type User = { id:string; email:string; full_name:string; active:boolean; last_login_at:string|null; permissions:string[] }
-export type Product = { id:string; internal_code:string; name:string; description?:string; category_id:string|null; base_unit_id:string; minimum_stock:string|null; allow_return_to_stock:boolean; allow_reusable:boolean; allow_loss:boolean; production_only:boolean; auto_add_to_shift:boolean; active:boolean }
+export type Product = { id:string; internal_code:string; name:string; description?:string; category_id:string|null; base_unit_id:string; minimum_stock:string|null; allow_return_to_stock:boolean; allow_reusable:boolean; allow_loss:boolean; production_only:boolean; auto_add_to_shift:boolean; control_frequency:'MANUAL'|'SHIFT'|'WEEKLY'; active:boolean }
 export type Category = { id:string; name:string; description?:string; active:boolean }
 export type LossReason = { id:string; name:string; active:boolean }
 export type Unit = { id:string; name:string; abbreviation:string; unit_type:string; decimal_places:number; active:boolean }

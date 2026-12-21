@@ -398,6 +398,9 @@ def create_product(payload: ProductCreate, db: Db, user=Depends(require("product
             )
 
     product_data = payload.model_dump(exclude={"presentations", "transformations"})
+    frequency = "SHIFT" if payload.auto_add_to_shift and payload.control_frequency == "MANUAL" else payload.control_frequency
+    product_data["control_frequency"] = frequency
+    product_data["auto_add_to_shift"] = frequency == "SHIFT"
     product_data["internal_code"] = payload.internal_code.strip()
     product_data["name"] = payload.name.strip()
     item = Product(business_id=user.business_id, created_by_id=user.id, **product_data)
@@ -479,6 +482,10 @@ def update_product(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Producto inexistente")
 
     changes = payload.model_dump(exclude_unset=True)
+    if "control_frequency" in changes:
+        changes["auto_add_to_shift"] = changes["control_frequency"] == "SHIFT"
+    elif "auto_add_to_shift" in changes:
+        changes["control_frequency"] = "SHIFT" if changes["auto_add_to_shift"] else "MANUAL"
     if "category_id" in changes and changes["category_id"] is not None:
         category_exists = db.scalar(
             select(Category.id).where(

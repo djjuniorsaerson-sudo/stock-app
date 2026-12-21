@@ -36,6 +36,7 @@ class MovementType(str, enum.Enum):
     SHIFT_RETURN = "SHIFT_RETURN"
     RECIPE_CONSUMPTION = "RECIPE_CONSUMPTION"
     RECIPE_PRODUCTION = "RECIPE_PRODUCTION"
+    WEEKLY_USAGE = "WEEKLY_USAGE"
 
 
 class ShiftStatus(str, enum.Enum):
@@ -170,6 +171,7 @@ class Product(Base):
     allow_loss: Mapped[bool] = mapped_column(Boolean, default=True)
     production_only: Mapped[bool] = mapped_column(Boolean, default=False)
     auto_add_to_shift: Mapped[bool] = mapped_column(Boolean, default=False)
+    control_frequency: Mapped[str] = mapped_column(String(20), default="MANUAL")
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
     updated_at: Mapped[datetime] = mapped_column(
