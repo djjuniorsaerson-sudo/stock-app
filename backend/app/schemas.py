@@ -97,6 +97,7 @@ class ProductCreate(BaseModel):
     allow_return_to_stock: bool = True
     allow_reusable: bool = False
     allow_loss: bool = True
+    auto_add_to_shift: bool = False
     presentations: list["InitialPresentationCreate"] = Field(default_factory=list, max_length=20)
     transformations: list["InitialTransformationCreate"] = Field(default_factory=list, max_length=20)
 
@@ -110,6 +111,7 @@ class ProductUpdate(BaseModel):
     allow_return_to_stock: bool | None = None
     allow_reusable: bool | None = None
     allow_loss: bool | None = None
+    auto_add_to_shift: bool | None = None
     active: bool | None = None
 
 
@@ -150,6 +152,7 @@ class ProductOut(ORMModel):
     allow_reusable: bool
     allow_loss: bool
     production_only: bool
+    auto_add_to_shift: bool
     active: bool
 
 
@@ -364,7 +367,7 @@ class ShiftOpenCreate(BaseModel):
     name: str = Field(min_length=2, max_length=100)
     business_date: date
     observation: str | None = Field(default=None, max_length=2000)
-    items: list[ShiftOpenItem] = Field(min_length=1, max_length=100)
+    items: list[ShiftOpenItem] = Field(default_factory=list, max_length=100)
     idempotency_key: str = Field(min_length=8, max_length=120)
 
     @field_validator("items")
@@ -405,6 +408,7 @@ class ShiftCloseItem(BaseModel):
     loss_reason: str | None = Field(default=None, max_length=200)
     observation: str | None = Field(default=None, max_length=2000)
     actual_output_quantity: Decimal | None = Field(default=None, ge=0)
+    used_quantity: Decimal = Field(default=Decimal("0"), ge=0)
     sales: list[ShiftSaleCreate] = Field(default_factory=list, max_length=50)
 
     @model_validator(mode="after")
@@ -414,6 +418,7 @@ class ShiftCloseItem(BaseModel):
             "reusable_quantity",
             "loss_quantity",
             "actual_output_quantity",
+            "used_quantity",
         ):
             value = getattr(self, field_name)
             if value is not None and not value.is_finite():
@@ -476,6 +481,7 @@ class ShiftItemOut(ORMModel):
     status: str
     closed_at: datetime | None
     closed_by_id: uuid.UUID | None
+    automatic_control: bool
 
 
 class ShiftOut(ORMModel):

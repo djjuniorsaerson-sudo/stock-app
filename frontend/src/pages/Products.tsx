@@ -102,6 +102,7 @@ export function Products() {
   const [allowReturn, setAllowReturn] = useState(true)
   const [allowReusable, setAllowReusable] = useState(false)
   const [allowLoss, setAllowLoss] = useState(true)
+  const [autoAddToShift, setAutoAddToShift] = useState(false)
   const [presentationProduct, setPresentationProduct] = useState<Product | null>(null)
   const [editingProduct, setEditingProduct] = useState<Product | null>(null)
   const [productToRemove, setProductToRemove] = useState<Product | null>(null)
@@ -160,6 +161,7 @@ export function Products() {
     setAllowReturn(true)
     setAllowReusable(false)
     setAllowLoss(true)
+    setAutoAddToShift(false)
     setOpen(true)
   }
 
@@ -285,6 +287,7 @@ export function Products() {
           allow_return_to_stock: allowReturn,
           allow_reusable: allowReusable,
           allow_loss: allowLoss,
+          auto_add_to_shift: autoAddToShift,
           presentations: [...drafts.map((draft) => ({
             name: draft.name.trim(),
             code: draft.code.trim() || null,
@@ -341,6 +344,7 @@ export function Products() {
           allow_return_to_stock: form.has('allow_return_to_stock'),
           allow_reusable: form.has('allow_reusable'),
           allow_loss: form.has('allow_loss'),
+          auto_add_to_shift: form.has('auto_add_to_shift'),
         }),
       })
       setEditingProduct(null)
@@ -420,7 +424,7 @@ export function Products() {
                 <tr key={product.id} className={!product.active ? 'opacity-60' : ''}>
                   <td className="font-mono text-xs">{product.internal_code}</td>
                   <td>
-                    <strong>{product.name}</strong>
+                    <strong>{product.name}</strong>{product.auto_add_to_shift && <span className="ml-2 rounded bg-blue-100 px-2 py-1 text-[10px] font-bold uppercase text-blue-800">Turno automático</span>}
                     {product.description && <p className="text-xs text-slate-500">{product.description}</p>}
                   </td>
                   <td>{categories.find((category) => category.id === product.category_id)?.name ?? '—'}</td>
@@ -451,7 +455,7 @@ export function Products() {
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-slate-500">{product.internal_code}</p>
-                <h3 className="mt-1 truncate font-bold">{product.name}</h3>
+                <h3 className="mt-1 truncate font-bold">{product.name}</h3>{product.auto_add_to_shift && <span className="mt-2 inline-block rounded bg-blue-100 px-2 py-1 text-[10px] font-bold uppercase text-blue-800">Turno automático</span>}
                 <p className="mt-1 text-xs text-slate-500">{categories.find((category) => category.id === product.category_id)?.name ?? 'Sin categoría'} · {units.find((unit) => unit.id === product.base_unit_id)?.name ?? 'Sin unidad'}</p>
               </div>
               <span className={`shrink-0 rounded-md px-2 py-1 text-xs font-bold ${product.active ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>{product.active ? 'Activo' : 'Inactivo'}</span>
@@ -544,6 +548,7 @@ export function Products() {
                 {step === 5 && <section>
                   <h4 className="text-xl font-bold">¿Qué puede pasar con lo que sobra?</h4>
                   <p className="mt-1 text-sm text-slate-500">Marcá todas las opciones posibles. Esto aparecerá al cerrar una producción.</p>
+                  <label className={`mt-5 flex cursor-pointer items-start gap-3 rounded-xl border p-5 ${autoAddToShift ? 'border-blue-400 bg-blue-50' : 'border-slate-200'}`}><input className="mt-1" type="checkbox" checked={autoAddToShift} onChange={(event) => setAutoAddToShift(event.target.checked)}/><span><strong className="block">Agregar automáticamente a cada turno</strong><span className="mt-1 block text-sm text-slate-600">Para empanadas, gaseosas, descartables y otros productos cuya cantidad se carga al cerrar.</span></span></label>
                   <div className="mt-5 grid gap-4 sm:grid-cols-3"><label className={`cursor-pointer rounded-xl border p-5 ${allowReturn ? 'border-emerald-400 bg-emerald-50' : 'border-slate-200'}`}><span className="flex items-center gap-2 font-bold"><input type="checkbox" checked={allowReturn} onChange={(event) => setAllowReturn(event.target.checked)}/><Recycle size={19}/>Vuelve al depósito</span><span className="mt-2 block text-sm text-slate-500">Quedó sin usar y vuelve al stock.</span></label><label className={`cursor-pointer rounded-xl border p-5 ${allowReusable ? 'border-blue-400 bg-blue-50' : 'border-slate-200'}`}><span className="flex items-center gap-2 font-bold"><input type="checkbox" checked={allowReusable} onChange={(event) => setAllowReusable(event.target.checked)}/><Recycle size={19}/>Se reutiliza</span><span className="mt-2 block text-sm text-slate-500">Quedó preparado y puede usarse después.</span></label><label className={`cursor-pointer rounded-xl border p-5 ${allowLoss ? 'border-red-400 bg-red-50' : 'border-slate-200'}`}><span className="flex items-center gap-2 font-bold"><input type="checkbox" checked={allowLoss} onChange={(event) => setAllowLoss(event.target.checked)}/><TriangleAlert size={19}/>Se descarta</span><span className="mt-2 block text-sm text-slate-500">Se secó, venció, rompió o quedó en mal estado.</span></label></div>
                 </section>}
 
@@ -554,6 +559,7 @@ export function Products() {
                     <div className="border-t border-slate-200 pt-4"><span className="text-xs font-bold uppercase tracking-wide text-slate-500">Cómo se mueve</span>{drafts.length === 0 && directSales.length === 0 ? <p className="mt-1 text-sm">Se carga y descuenta directamente en {selectedUnit?.name}.</p> : <ul className="mt-2 space-y-1 text-sm">{drafts.map((draft) => <li key={draft.id}>• 1 {draft.name} equivale a {formatQty(draft.conversionFactor)} {selectedUnit?.name}.</li>)}{directSales.map((form) => { const saleUnit = units.find((unit) => unit.id === form.unitId); return <li key={form.id}>• {form.name}: {formatQty(form.conversionFactor)} {saleUnit?.abbreviation}.</li> })}</ul>}</div>
                   <div className="border-t border-slate-200 pt-4"><span className="text-xs font-bold uppercase tracking-wide text-slate-500">Producto resultante</span>{transformations.length === 0 ? <p className="mt-1 text-sm">No se transforma.</p> : <><ul className="mt-2 space-y-3 text-sm">{transformations.map((draft) => { const resultUnit = units.find((unit) => unit.id === draft.outputUnitId); return <li key={draft.id}>• <strong>{name}</strong> se transforma en <strong>{draft.outputName}</strong>, medido en {resultUnit?.name}.{draft.outputSalesForms.length > 0 && <span className="mt-1 block pl-3 text-xs text-slate-600">Se venderá como: {draft.outputSalesForms.map((form) => { const saleUnit = units.find((unit) => unit.id === form.unitId); return `${form.name} (${formatQty(form.conversionFactor)} ${saleUnit?.abbreviation ?? ''})` }).join(', ')}.</span>}</li> })}</ul><p className="mt-2 text-xs font-semibold text-blue-700">La cantidad usada se indicará al iniciar la producción y el resultado real al cerrarla.</p></>}</div>
                     <div className="border-t border-slate-200 pt-4"><span className="text-xs font-bold uppercase tracking-wide text-slate-500">Sobrantes permitidos</span><p className="mt-1 text-sm">{[allowReturn && 'volver al depósito', allowReusable && 'reutilizarse', allowLoss && 'descartarse'].filter(Boolean).join(', ') || 'ninguna opción'}</p></div>
+                    <div className="border-t border-slate-200 pt-4"><span className="text-xs font-bold uppercase tracking-wide text-slate-500">En los turnos</span><p className="mt-1 text-sm">{autoAddToShift ? 'Aparecerá automáticamente y se descontará lo vendido o usado al cerrar.' : 'Se agregará manualmente cuando haga falta.'}</p></div>
                   </div>
                 </section>}
 
@@ -594,6 +600,7 @@ export function Products() {
                 </div>
                 <div><label className="label" htmlFor="edit-product-description">Nota <span className="font-normal text-slate-400">(opcional)</span></label><textarea id="edit-product-description" name="description" className="field min-h-20 py-2" defaultValue={editingProduct.description ?? ''}/></div>
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-4"><p className="text-sm font-bold">Cómo se manejan los sobrantes</p><div className="mt-3 grid gap-3 sm:grid-cols-3"><label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" name="allow_return_to_stock" defaultChecked={editingProduct.allow_return_to_stock}/>Vuelve al depósito</label><label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" name="allow_reusable" defaultChecked={editingProduct.allow_reusable}/>Se reutiliza</label><label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" name="allow_loss" defaultChecked={editingProduct.allow_loss}/>Puede descartarse</label></div></div>
+                <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-blue-200 bg-blue-50 p-4"><input className="mt-1" type="checkbox" name="auto_add_to_shift" defaultChecked={editingProduct.auto_add_to_shift}/><span><strong className="block text-sm">Agregar automáticamente a cada turno</strong><span className="mt-1 block text-xs text-blue-800">La cantidad vendida o usada se cargará al cerrar.</span></span></label>
                 <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900"><strong>La unidad del stock no cambia:</strong> {units.find((unit) => unit.id === editingProduct.base_unit_id)?.name ?? '—'}. Así los movimientos anteriores siguen siendo correctos.</div>
                 {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
               </div>

@@ -156,6 +156,63 @@ def test_shift_products_can_be_closed_separately(auth_client, seeded):
     assert all(item["status"] == "CLOSED" for item in final.json()["items"])
 
 
+def test_automatic_product_is_added_and_deducted_only_when_shift_closes(
+    auth_client, seeded
+):
+    soda = auth_client.post(
+        "/api/products",
+        json={
+            "internal_code": "GAS-AUTO",
+            "name": "Gaseosa automática",
+            "base_unit_id": str(seeded["unit"].id),
+            "auto_add_to_shift": True,
+        },
+    ).json()
+    auth_client.post(
+        "/api/entries",
+        json={
+            "product_id": soda["id"],
+            "quantity": "30",
+            "idempotency_key": str(uuid.uuid4()),
+        },
+    )
+
+    opened = auth_client.post(
+        "/api/shifts",
+        json={
+            "name": "Turno con automáticos",
+            "business_date": date.today().isoformat(),
+            "idempotency_key": str(uuid.uuid4()),
+            "items": [],
+        },
+    )
+    assert opened.status_code == 201
+    automatic = opened.json()["items"][0]
+    assert automatic["product_id"] == soda["id"]
+    assert automatic["automatic_control"] is True
+    assert Decimal(automatic["dispatched_quantity"]) == Decimal("0")
+    assert Decimal(auth_client.get("/api/stock").json()[0]["quantity"]) == Decimal("30")
+
+    closed = auth_client.post(
+        f"/api/shifts/{opened.json()['id']}/close",
+        json={
+            "idempotency_key": str(uuid.uuid4()),
+            "items": [
+                {
+                    "shift_item_id": automatic["id"],
+                    "remaining_quantity": "0",
+                    "used_quantity": "7",
+                }
+            ],
+        },
+    )
+    assert closed.status_code == 200
+    item = closed.json()["items"][0]
+    assert Decimal(item["consumed_quantity"]) == Decimal("7")
+    assert Decimal(item["dispatched_quantity"]) == Decimal("7")
+    assert Decimal(auth_client.get("/api/stock").json()[0]["quantity"]) == Decimal("23")
+
+
 def test_shift_close_rejects_remaining_above_dispatched(auth_client, seeded):
     product, _ = setup_chicken_stock(auth_client, seeded)
     opened = auth_client.post(

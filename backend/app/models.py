@@ -169,6 +169,7 @@ class Product(Base):
     allow_reusable: Mapped[bool] = mapped_column(Boolean, default=False)
     allow_loss: Mapped[bool] = mapped_column(Boolean, default=True)
     production_only: Mapped[bool] = mapped_column(Boolean, default=False)
+    auto_add_to_shift: Mapped[bool] = mapped_column(Boolean, default=False)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
     updated_at: Mapped[datetime] = mapped_column(
@@ -414,6 +415,7 @@ class InventoryShiftItem(Base):
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     closed_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
     close_idempotency_key: Mapped[str | None] = mapped_column(String(120))
+    automatic_control: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
     shift: Mapped[InventoryShift] = relationship(back_populates="items")
     product: Mapped[Product] = relationship(foreign_keys=[product_id])

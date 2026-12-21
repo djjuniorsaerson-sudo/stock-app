@@ -143,6 +143,31 @@ def _dispatch_items(
         db.add(movement)
 
 
+def _add_automatic_items(db: Session, *, user: User, shift: InventoryShift) -> int:
+    products = list(
+        db.scalars(
+            select(Product).where(
+                Product.business_id == user.business_id,
+                Product.active.is_(True),
+                Product.auto_add_to_shift.is_(True),
+            ).order_by(Product.name)
+        ).all()
+    )
+    for product in products:
+        db.add(
+            InventoryShiftItem(
+                shift_id=shift.id,
+                product_id=product.id,
+                dispatched_original_quantity=Decimal("0"),
+                presentation_name=product.base_unit.name,
+                factor_used=Decimal("1"),
+                dispatched_quantity=Decimal("0"),
+                automatic_control=True,
+            )
+        )
+    return len(products)
+
+
 def open_shift(db: Session, *, user: User, payload: ShiftOpenCreate) -> InventoryShift:
     existing = db.scalar(
         _shift_query(user).where(InventoryShift.idempotency_key == payload.idempotency_key)
@@ -169,6 +194,14 @@ def open_shift(db: Session, *, user: User, payload: ShiftOpenCreate) -> Inventor
         operation_key=payload.idempotency_key,
         observation=payload.observation,
     )
+    automatic_count = _add_automatic_items(db, user=user, shift=shift)
+    if not payload.items and not automatic_count:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "Elegí al menos un producto o configurá productos automáticos",
+        )
+    if len(payload.items) + automatic_count > 100:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "El turno supera 100 productos")
 
     audit(
         db,
@@ -177,7 +210,7 @@ def open_shift(db: Session, *, user: User, payload: ShiftOpenCreate) -> Inventor
         action="shift.opened",
         entity_type="inventory_shift",
         entity_id=str(shift.id),
-        details={"name": shift.name, "items": len(payload.items)},
+        details={"name": shift.name, "items": len(payload.items) + automatic_count},
     )
     db.commit()
     db.expire(shift, ["items"])
@@ -259,6 +292,94 @@ def close_shift(
     closed_at = datetime.now(UTC)
     for line in sorted(selected, key=lambda item: str(item.product_id)):
         close_item = provided[line.id]
+        sales_breakdown = []
+        sold_total = Decimal("0")
+        for sale in close_item.sales:
+            sale_form = db.scalar(
+                select(ProductPresentation).where(
+                    ProductPresentation.id == sale.presentation_id,
+                    ProductPresentation.product_id == line.product_id,
+                    ProductPresentation.use_for_sale.is_(True),
+                    ProductPresentation.active.is_(True),
+                )
+            )
+            if not sale_form:
+                raise HTTPException(
+                    status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    f"Una forma de venta no corresponde a {line.product.name}",
+                )
+            sale_total = Decimal(sale.quantity) * Decimal(sale_form.conversion_factor)
+            sold_total += sale_total
+            sales_breakdown.append(
+                {
+                    "presentation_id": str(sale_form.id),
+                    "name": sale_form.name,
+                    "quantity": str(sale.quantity),
+                    "factor": str(sale_form.conversion_factor),
+                    "base_quantity": str(sale_total),
+                }
+            )
+
+        if line.automatic_control:
+            direct_used = Decimal(close_item.used_quantity)
+            used_total = direct_used + sold_total
+            balance = _locked_balance(db, line.product)
+            before = Decimal(balance.quantity)
+            after = before - used_total
+            if after < 0:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    f"No hay stock suficiente de {line.product.name}",
+                )
+            if direct_used:
+                sales_breakdown.insert(
+                    0,
+                    {
+                        "presentation_id": None,
+                        "name": "Individual",
+                        "quantity": str(direct_used),
+                        "factor": "1",
+                        "base_quantity": str(direct_used),
+                    },
+                )
+            if used_total:
+                db.add(
+                    StockMovement(
+                        business_id=user.business_id,
+                        product_id=line.product_id,
+                        movement_type=MovementType.SHIFT_DISPATCH,
+                        original_quantity=used_total,
+                        presentation_name=line.product.base_unit.name,
+                        factor_used=Decimal("1"),
+                        base_quantity=-used_total,
+                        stock_before=before,
+                        stock_after=after,
+                        user_id=user.id,
+                        reason="Venta o uso registrado al cerrar turno",
+                        observation=close_item.observation,
+                        reference=f"Cierre de turno: {shift.name}",
+                        idempotency_key=_movement_key(
+                            payload.idempotency_key, "automatic-use", line.id
+                        ),
+                        shift_id=shift.id,
+                    )
+                )
+                balance.quantity = after
+            line.dispatched_original_quantity = used_total
+            line.dispatched_quantity = used_total
+            line.remaining_quantity = Decimal("0")
+            line.returned_quantity = Decimal("0")
+            line.reusable_quantity = Decimal("0")
+            line.loss_quantity = Decimal("0")
+            line.consumed_quantity = used_total
+            line.sales_breakdown = sales_breakdown or None
+            line.close_observation = close_item.observation
+            line.status = "CLOSED"
+            line.closed_at = closed_at
+            line.closed_by_id = user.id
+            line.close_idempotency_key = payload.idempotency_key
+            continue
+
         remaining = Decimal(close_item.remaining_quantity)
         reusable = Decimal(close_item.reusable_quantity)
         loss = Decimal(close_item.loss_quantity)
@@ -287,33 +408,6 @@ def close_shift(
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_ENTITY,
                 f"No se puede obtener {line.output_name} sin descontar {line.product.name}",
-            )
-        sales_breakdown = []
-        sold_total = Decimal("0")
-        for sale in close_item.sales:
-            sale_form = db.scalar(
-                select(ProductPresentation).where(
-                    ProductPresentation.id == sale.presentation_id,
-                    ProductPresentation.product_id == line.product_id,
-                    ProductPresentation.use_for_sale.is_(True),
-                    ProductPresentation.active.is_(True),
-                )
-            )
-            if not sale_form:
-                raise HTTPException(
-                    status.HTTP_422_UNPROCESSABLE_ENTITY,
-                    f"Una forma de venta no corresponde a {line.product.name}",
-                )
-            sale_total = Decimal(sale.quantity) * Decimal(sale_form.conversion_factor)
-            sold_total += sale_total
-            sales_breakdown.append(
-                {
-                    "presentation_id": str(sale_form.id),
-                    "name": sale_form.name,
-                    "quantity": str(sale.quantity),
-                    "factor": str(sale_form.conversion_factor),
-                    "base_quantity": str(sale_total),
-                }
             )
         if sold_total > dispatched:
             raise HTTPException(
