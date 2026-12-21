@@ -241,14 +241,23 @@ def close_shift(
         raise HTTPException(status.HTTP_409_CONFLICT, "El turno ya está cerrado")
 
     provided = {item.shift_item_id: item for item in payload.items}
-    expected = {item.id for item in shift.items}
-    if set(provided) != expected:
+    existing = {item.id: item for item in shift.items}
+    if not set(provided).issubset(existing):
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY,
-            "El cierre debe incluir todos los productos del turno una sola vez",
+            "Uno de los productos no pertenece a este turno",
         )
+    selected = [existing[item_id] for item_id in provided]
+    already_closed = [line for line in selected if line.status == "CLOSED"]
+    if already_closed:
+        if len(already_closed) == len(selected) and all(
+            line.close_idempotency_key == payload.idempotency_key for line in already_closed
+        ):
+            return shift
+        raise HTTPException(status.HTTP_409_CONFLICT, "Uno de los productos ya está cerrado")
 
-    for line in sorted(shift.items, key=lambda item: str(item.product_id)):
+    closed_at = datetime.now(UTC)
+    for line in sorted(selected, key=lambda item: str(item.product_id)):
         close_item = provided[line.id]
         remaining = Decimal(close_item.remaining_quantity)
         reusable = Decimal(close_item.reusable_quantity)
@@ -446,6 +455,10 @@ def close_shift(
         line.loss_reason = loss_reason
         line.close_observation = close_item.observation
         line.actual_output_quantity = close_item.actual_output_quantity
+        line.status = "CLOSED"
+        line.closed_at = closed_at
+        line.closed_by_id = user.id
+        line.close_idempotency_key = payload.idempotency_key
         if reusable:
             audit(
                 db,
@@ -490,24 +503,39 @@ def close_shift(
                 )
                 output_balance.quantity = output_after
 
-    shift.status = ShiftStatus.CLOSED
-    shift.closed_at = datetime.now(UTC)
-    shift.closed_by_id = user.id
-    shift.close_observation = payload.observation
-    shift.close_idempotency_key = payload.idempotency_key
-    audit(
-        db,
-        business_id=user.business_id,
-        user_id=user.id,
-        action="shift.closed",
-        entity_type="inventory_shift",
-        entity_id=str(shift.id),
-        details={
-            "consumed": str(sum(Decimal(item.consumed_quantity or 0) for item in shift.items)),
-            "returned": str(sum(Decimal(item.returned_quantity or 0) for item in shift.items)),
-            "reused": str(sum(Decimal(item.reusable_quantity or 0) for item in shift.items)),
-            "lost": str(sum(Decimal(item.loss_quantity or 0) for item in shift.items)),
-        },
-    )
+    pending = [item for item in shift.items if item.status != "CLOSED"]
+    if not pending:
+        shift.status = ShiftStatus.CLOSED
+        shift.closed_at = closed_at
+        shift.closed_by_id = user.id
+        shift.close_observation = payload.observation
+        shift.close_idempotency_key = payload.idempotency_key
+        audit(
+            db,
+            business_id=user.business_id,
+            user_id=user.id,
+            action="shift.closed",
+            entity_type="inventory_shift",
+            entity_id=str(shift.id),
+            details={
+                "consumed": str(sum(Decimal(item.consumed_quantity or 0) for item in shift.items)),
+                "returned": str(sum(Decimal(item.returned_quantity or 0) for item in shift.items)),
+                "reused": str(sum(Decimal(item.reusable_quantity or 0) for item in shift.items)),
+                "lost": str(sum(Decimal(item.loss_quantity or 0) for item in shift.items)),
+            },
+        )
+    else:
+        audit(
+            db,
+            business_id=user.business_id,
+            user_id=user.id,
+            action="shift.items_closed",
+            entity_type="inventory_shift",
+            entity_id=str(shift.id),
+            details={
+                "closed_item_ids": [str(item.id) for item in selected],
+                "pending_items": len(pending),
+            },
+        )
     db.commit()
     return get_shift(db, user=user, shift_id=shift.id)

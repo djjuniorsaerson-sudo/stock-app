@@ -186,9 +186,12 @@ export function Shifts() {
     setPendingProductId(undefined)
   }
 
-  function showClosing(shift: InventoryShift) {
+  function showClosing(shift: InventoryShift, itemIds?: string[]) {
+    const chosenIds = new Set(itemIds ?? shift.items.filter((item) => item.status !== 'CLOSED').map((item) => item.id))
+    const chosenItems = shift.items.filter((item) => item.status !== 'CLOSED' && chosenIds.has(item.id))
+    if (!chosenItems.length) return
     setClosing(shift)
-    setCloseLines(shift.items.map((item) => ({ shiftItemId: item.id, remaining: item.output_name ? '0' : '', reusable: '0', reuseProductId: '', loss: '0', reason: '', observation: '', actualOutput: '', sales: {} })))
+    setCloseLines(chosenItems.map((item) => ({ shiftItemId: item.id, remaining: item.output_name ? '0' : '', reusable: '0', reuseProductId: '', loss: '0', reason: '', observation: '', actualOutput: '', sales: {} })))
     setCloseStep(1)
     setObservation('')
     setCloseKey(idempotencyKey())
@@ -345,6 +348,7 @@ export function Shifts() {
     const shiftItem = closing.items.find((item) => item.id === line.shiftItemId)
     return Boolean(closeLineIssue(line, shiftItem))
   })
+  const closingItems = closing?.items.filter((item) => closeLines.some((line) => line.shiftItemId === item.id)) ?? []
 
   async function submitClosing() {
     if (!closing) return
@@ -369,7 +373,9 @@ export function Shifts() {
         }),
       })
       setClosing(null)
-      setSuccess('Turno cerrado. El stock, lo devuelto y las pérdidas fueron actualizados.')
+      setSuccess(closingItems.length === closing.items.filter((item) => item.status !== 'CLOSED').length
+        ? 'Turno cerrado. El stock fue actualizado.'
+        : 'Productos cerrados. El resto del turno sigue abierto.')
       await load()
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'No se pudo guardar el resultado')
@@ -390,10 +396,10 @@ export function Shifts() {
                 <div className="flex items-start gap-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-blue-100 text-blue-700"><ChefHat size={21}/></span><div><div className="flex flex-wrap items-center gap-2"><h3 className="font-bold">{shift.name}</h3><span className="rounded-md bg-blue-100 px-2 py-1 text-[11px] font-bold uppercase text-blue-800">En preparación</span></div><p className="mt-1 text-xs text-slate-500">Comenzó {formatDate(shift.opened_at)}</p></div></div>
                 <div className="flex flex-wrap gap-2 sm:ml-auto">
                   {can('shifts.create') && <button className="btn-secondary" onClick={() => showAdding(shift)}><Plus size={16} /> Agregar productos</button>}
-                  {can('shifts.close') && <button className="btn-primary" onClick={() => showClosing(shift)}>Cerrar turno <ArrowRight size={16} /></button>}
+                  {can('shifts.close') && <button className="btn-primary" onClick={() => showClosing(shift)}>Cerrar todo lo pendiente <ArrowRight size={16} /></button>}
                 </div>
               </div>
-              <div className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3">{shift.items.map((item) => <div key={item.id} className="rounded-lg border border-slate-200 bg-slate-50 p-4"><p className="font-bold">{item.product_name}</p><p className="mt-2 text-lg font-bold text-blue-700">{formatQty(item.dispatched_quantity)} {item.unit} <span className="text-sm font-normal text-slate-500">en cocina</span></p><p className="mt-1 text-xs text-slate-500">Se enviaron {formatQty(item.dispatched_original_quantity)} {item.presentation_name}</p>{item.output_name && <p className="mt-3 border-t border-slate-200 pt-3 text-xs font-semibold text-blue-800">Al terminar vas a anotar cuánto obtuviste de {item.output_name}.</p>}</div>)}</div>
+              <div className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3">{shift.items.map((item) => <div key={item.id} className={`rounded-lg border p-4 ${item.status === 'CLOSED' ? 'border-emerald-200 bg-emerald-50' : 'border-slate-200 bg-slate-50'}`}><div className="flex items-start justify-between gap-2"><p className="font-bold">{item.product_name}</p><span className={`rounded-md px-2 py-1 text-[10px] font-bold uppercase ${item.status === 'CLOSED' ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-100 text-blue-800'}`}>{item.status === 'CLOSED' ? 'Cerrado' : 'Pendiente'}</span></div><p className={`mt-2 text-lg font-bold ${item.status === 'CLOSED' ? 'text-emerald-700' : 'text-blue-700'}`}>{formatQty(item.dispatched_quantity)} {item.unit} <span className="text-sm font-normal text-slate-500">{item.status === 'CLOSED' ? 'controlados' : 'en cocina'}</span></p><p className="mt-1 text-xs text-slate-500">Se enviaron {formatQty(item.dispatched_original_quantity)} {item.presentation_name}</p>{item.output_name && item.status === 'OPEN' && <p className="mt-3 border-t border-slate-200 pt-3 text-xs font-semibold text-blue-800">Al terminar vas a anotar cuánto obtuviste de {item.output_name}.</p>}{item.status === 'OPEN' && can('shifts.close') && <button type="button" className="btn-secondary mt-4 w-full justify-center" onClick={() => showClosing(shift, [item.id])}>Cerrar este producto <ArrowRight size={15}/></button>}</div>)}</div>
             </article>
           ))}</div>
         ) : <div className="rounded-xl border border-dashed border-slate-300 bg-white px-5 py-6"><div className="flex items-center gap-3"><span className="grid h-10 w-10 place-items-center rounded-lg bg-slate-100 text-slate-500"><ChefHat size={20}/></span><div><h3 className="font-bold">Todavía no hay nada en cocina</h3><p className="mt-1 text-sm text-slate-500">Tocá <strong>Iniciar turno</strong> para comenzar.</p></div></div></div>}
@@ -523,12 +529,12 @@ export function Shifts() {
       {closing && (
         <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-slate-900/40 p-3 sm:p-6">
           <div role="dialog" aria-modal="true" aria-labelledby="close-shift-title" className="panel my-auto w-full max-w-5xl overflow-hidden">
-            <div className="flex items-start justify-between border-b border-slate-200 px-5 py-4 sm:px-6"><div><p className="text-sm font-medium text-brand-700">Cerrar turno</p><h3 id="close-shift-title" className="mt-1 text-lg font-bold">{closing.name}</h3><p className="mt-1 text-sm text-slate-500">Paso {closeStep} de 2 · {closeStep === 1 ? 'Contar lo que quedó' : 'Revisar el resultado'}</p></div><button aria-label="Cerrar" className="p-2" onClick={() => setClosing(null)}><X size={20} /></button></div>
+            <div className="flex items-start justify-between border-b border-slate-200 px-5 py-4 sm:px-6"><div><p className="text-sm font-medium text-brand-700">Cerrar productos</p><h3 id="close-shift-title" className="mt-1 text-lg font-bold">{closing.name}</h3><p className="mt-1 text-sm text-slate-500">Paso {closeStep} de 2 · {closeStep === 1 ? 'Contar lo que quedó' : 'Revisar el resultado'} · {closingItems.length} {closingItems.length === 1 ? 'producto' : 'productos'}</p></div><button aria-label="Cerrar" className="p-2" onClick={() => setClosing(null)}><X size={20} /></button></div>
             <div className="h-1 bg-slate-100"><div className="h-full bg-emerald-600 transition-all" style={{ width: `${closeStep * 50}%` }}/></div>
             <div className="max-h-[72vh] space-y-4 overflow-y-auto px-5 py-5 sm:px-6">
               {closeStep === 1 ? <>
-              <div className="flex gap-3 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-950"><Info className="mt-0.5 shrink-0" size={17}/><p>{closing.items.some((item) => item.output_name) ? <><strong>En una transformación se descuenta la materia prima utilizada y se agrega el producto obtenido.</strong> Indicá únicamente cuánto quedó sin transformar.</> : <><strong>Primero anotá lo vendido y después pesá o contá lo que quedó.</strong> La app comparará ambas cantidades automáticamente.</>}</p></div>
-              {closing.items.map((item) => {
+              <div className="flex gap-3 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-950"><Info className="mt-0.5 shrink-0" size={17}/><p>{closingItems.some((item) => item.output_name) ? <><strong>En una transformación se descuenta la materia prima utilizada y se agrega el producto obtenido.</strong> Indicá únicamente cuánto quedó sin transformar.</> : <><strong>Primero anotá lo vendido y después pesá o contá lo que quedó.</strong> La app comparará ambas cantidades automáticamente.</>}</p></div>
+              {closingItems.map((item) => {
                 const line = closeLines.find((draft) => draft.shiftItemId === item.id)!
                 const remaining = Number(line?.remaining || 0)
                 const reusableQuantity = Number(line?.reusable || 0)
@@ -604,7 +610,7 @@ export function Shifts() {
               })}
               <div><label className="label" htmlFor="close-observation">Observación general <span className="font-normal text-slate-400">(opcional)</span></label><textarea id="close-observation" className="field min-h-20 py-2" value={observation} onChange={(event) => setObservation(event.target.value)} /></div>
               <div className="flex gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"><TriangleAlert className="mt-0.5 shrink-0" size={17} /><p>Al guardar se actualizará el stock y esta producción no podrá volver a editarse.</p></div>
-              </> : <div><h4 className="text-xl font-bold">Revisá el resultado</h4><p className="mt-1 text-sm text-slate-500">La cuenta tiene que explicar todo lo que salió.</p><div className="mt-4 space-y-3">{closing.items.map((item) => {
+              </> : <div><h4 className="text-xl font-bold">Revisá el resultado</h4><p className="mt-1 text-sm text-slate-500">La cuenta tiene que explicar todo lo que salió.</p><div className="mt-4 space-y-3">{closingItems.map((item) => {
                 const line = closeLines.find((draft) => draft.shiftItemId === item.id)!
                 const remaining = Number(line.remaining)
                 const reusableQuantity = Number(line.reusable || 0)
@@ -620,7 +626,7 @@ export function Shifts() {
               })}</div></div>}
               {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
             </div>
-            <div className="flex justify-between gap-2 border-t border-slate-200 bg-slate-50 px-5 py-4 sm:px-6"><button className="btn-secondary" onClick={() => closeStep === 1 ? setClosing(null) : setCloseStep(1)}>{closeStep === 1 ? 'Cancelar' : 'Atrás'}</button>{closeStep === 1 ? <button key="review-close" className="btn-primary" disabled={closeInvalid} onClick={() => setCloseStep(2)}>Revisar resultado <ArrowRight size={16}/></button> : <button key="confirm-close" className="btn-primary" disabled={busy} onClick={submitClosing}>{busy ? 'Cerrando…' : 'Cerrar turno'}</button>}</div>
+            <div className="flex justify-between gap-2 border-t border-slate-200 bg-slate-50 px-5 py-4 sm:px-6"><button className="btn-secondary" onClick={() => closeStep === 1 ? setClosing(null) : setCloseStep(1)}>{closeStep === 1 ? 'Cancelar' : 'Atrás'}</button>{closeStep === 1 ? <button key="review-close" className="btn-primary" disabled={closeInvalid} onClick={() => setCloseStep(2)}>Revisar resultado <ArrowRight size={16}/></button> : <button key="confirm-close" className="btn-primary" disabled={busy} onClick={submitClosing}>{busy ? 'Cerrando…' : closingItems.length === 1 ? 'Cerrar producto' : 'Cerrar productos'}</button>}</div>
           </div>
         </div>
       )}

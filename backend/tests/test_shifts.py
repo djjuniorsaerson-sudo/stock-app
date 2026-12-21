@@ -92,6 +92,70 @@ def test_shift_dispatch_return_loss_and_consumption(auth_client, seeded):
     assert types.count("LOSS") == 1
 
 
+def test_shift_products_can_be_closed_separately(auth_client, seeded):
+    chicken, _ = setup_chicken_stock(auth_client, seeded)
+    potatoes = auth_client.post(
+        "/api/products",
+        json={
+            "internal_code": "PAPA-TURNO",
+            "name": "Papa para turno",
+            "base_unit_id": str(seeded["unit"].id),
+        },
+    ).json()
+    auth_client.post(
+        "/api/entries",
+        json={
+            "product_id": potatoes["id"],
+            "quantity": "20",
+            "idempotency_key": str(uuid.uuid4()),
+        },
+    )
+    opened = auth_client.post(
+        "/api/shifts",
+        json={
+            "name": "Turno parcial",
+            "business_date": date.today().isoformat(),
+            "idempotency_key": str(uuid.uuid4()),
+            "items": [
+                {"product_id": chicken["id"], "quantity": "5"},
+                {"product_id": potatoes["id"], "quantity": "10"},
+            ],
+        },
+    ).json()
+    chicken_line = next(item for item in opened["items"] if item["product_id"] == chicken["id"])
+    potato_line = next(item for item in opened["items"] if item["product_id"] == potatoes["id"])
+    assert chicken_line["status"] == "OPEN"
+    assert potato_line["status"] == "OPEN"
+
+    first_key = str(uuid.uuid4())
+    first_payload = {
+        "idempotency_key": first_key,
+        "items": [{"shift_item_id": chicken_line["id"], "remaining_quantity": "2"}],
+    }
+    partially_closed = auth_client.post(
+        f"/api/shifts/{opened['id']}/close", json=first_payload
+    )
+    assert partially_closed.status_code == 200
+    partial = partially_closed.json()
+    assert partial["status"] == "OPEN"
+    assert next(item for item in partial["items"] if item["id"] == chicken_line["id"])["status"] == "CLOSED"
+    assert next(item for item in partial["items"] if item["id"] == potato_line["id"])["status"] == "OPEN"
+
+    repeated = auth_client.post(f"/api/shifts/{opened['id']}/close", json=first_payload)
+    assert repeated.status_code == 200
+
+    final = auth_client.post(
+        f"/api/shifts/{opened['id']}/close",
+        json={
+            "idempotency_key": str(uuid.uuid4()),
+            "items": [{"shift_item_id": potato_line["id"], "remaining_quantity": "4"}],
+        },
+    )
+    assert final.status_code == 200
+    assert final.json()["status"] == "CLOSED"
+    assert all(item["status"] == "CLOSED" for item in final.json()["items"])
+
+
 def test_shift_close_rejects_remaining_above_dispatched(auth_client, seeded):
     product, _ = setup_chicken_stock(auth_client, seeded)
     opened = auth_client.post(

@@ -473,6 +473,9 @@ class ShiftItemOut(ORMModel):
     stock_difference: Decimal | None
     loss_reason: str | None
     close_observation: str | None
+    status: str
+    closed_at: datetime | None
+    closed_by_id: uuid.UUID | None
 
 
 class ShiftOut(ORMModel):
