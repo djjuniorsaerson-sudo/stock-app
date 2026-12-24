@@ -586,6 +586,7 @@ export function Products() {
         <PresentationManager
           product={presentationProduct}
           unit={units.find((item) => item.id === presentationProduct.base_unit_id)}
+          products={products}
           onClose={() => setPresentationProduct(null)}
         />
       )}
@@ -632,9 +633,12 @@ export function Products() {
   )
 }
 
-function PresentationManager({ product, unit, onClose }: { product: Product; unit?: Unit; onClose: () => void }) {
+function PresentationManager({ product, unit, products, onClose }: { product: Product; unit?: Unit; products: Product[]; onClose: () => void }) {
   const [items, setItems] = useState<Presentation[]>([])
   const [error, setError] = useState('')
+  const [ruleEditor, setRuleEditor] = useState<Presentation | null>(null)
+  const [ruleRows, setRuleRows] = useState<{ product_id: string; quantity: string }[]>([])
+  const [savingRules, setSavingRules] = useState(false)
   const load = () => api<Presentation[]>(`/presentations?product_id=${product.id}`).then(setItems)
 
   useEffect(() => {
@@ -662,6 +666,30 @@ function PresentationManager({ product, unit, onClose }: { product: Product; uni
       await load()
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'No se pudo crear')
+    }
+  }
+
+  function editRules(item: Presentation) {
+    setError('')
+    setRuleEditor(item)
+    setRuleRows((item.consumption_rules ?? []).map((rule) => ({ product_id: rule.product_id, quantity: String(rule.quantity) })))
+  }
+
+  async function saveRules() {
+    if (!ruleEditor) return
+    setSavingRules(true)
+    setError('')
+    try {
+      await api(`/presentations/${ruleEditor.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ consumption_rules: ruleRows.filter((row) => row.product_id && Number(row.quantity) > 0) }),
+      })
+      setRuleEditor(null)
+      await load()
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'No se pudo guardar el consumo')
+    } finally {
+      setSavingRules(false)
     }
   }
 
@@ -695,10 +723,10 @@ function PresentationManager({ product, unit, onClose }: { product: Product; uni
         <div className="mt-5 overflow-hidden rounded-lg border border-slate-200">
           {items.length ? (
             <table className="w-full text-sm">
-              <thead><tr className="bg-slate-50 text-left text-xs uppercase text-slate-500"><th className="px-3 py-2">Nombre</th><th className="px-3 py-2">Uso</th><th className="px-3 py-2 text-right">Equivalencia</th></tr></thead>
+              <thead><tr className="bg-slate-50 text-left text-xs uppercase text-slate-500"><th className="px-3 py-2">Nombre</th><th className="px-3 py-2">Uso</th><th className="px-3 py-2">Consumo extra</th><th className="px-3 py-2 text-right">Equivalencia</th></tr></thead>
               <tbody>
                 {items.map((item) => (
-                  <tr key={item.id} className="border-t"><td className="px-3 py-2 font-semibold">{item.name}</td><td className="px-3 py-2">{[item.use_for_entry && 'Ingreso', item.use_for_consumption && 'Cocina', item.use_for_sale && 'Venta'].filter(Boolean).join(', ')}</td><td className="px-3 py-2 text-right">× {formatQty(item.conversion_factor)} {unit?.abbreviation}</td></tr>
+                  <tr key={item.id} className="border-t"><td className="px-3 py-2 font-semibold">{item.name}</td><td className="px-3 py-2">{[item.use_for_entry && 'Ingreso', item.use_for_consumption && 'Cocina', item.use_for_sale && 'Venta'].filter(Boolean).join(', ')}</td><td className="px-3 py-2 text-xs text-slate-600">{item.use_for_sale ? <button type="button" className="font-bold text-blue-700 hover:underline" onClick={() => editRules(item)}>{item.consumption_rules?.length ? item.consumption_rules.map((rule) => `${products.find((candidate) => candidate.id === rule.product_id)?.name ?? 'Producto'} × ${formatQty(rule.quantity)}`).join(', ') : 'Configurar'}</button> : '—'}</td><td className="px-3 py-2 text-right">× {formatQty(item.conversion_factor)} {unit?.abbreviation}</td></tr>
                 ))}
               </tbody>
             </table>
@@ -706,6 +734,7 @@ function PresentationManager({ product, unit, onClose }: { product: Product; uni
             <p className="p-5 text-center text-sm text-slate-500">No hay presentaciones adicionales.</p>
           )}
         </div>
+        {ruleEditor && <div className="mt-5 rounded-xl border border-blue-200 bg-blue-50 p-4"><div className="flex items-start justify-between gap-3"><div><h4 className="font-bold text-blue-950">¿Qué consume “{ruleEditor.name}”?</h4><p className="mt-1 text-sm text-blue-800">Por cada venta, la app descontará estas cantidades del stock.</p></div><button type="button" className="text-sm font-bold text-blue-700" onClick={() => setRuleEditor(null)}>Cerrar</button></div><div className="mt-3 space-y-2">{ruleRows.map((row, index) => <div key={`${ruleEditor.id}-${index}`} className="grid gap-2 sm:grid-cols-[1fr_130px_auto]"><select className="field bg-white" value={row.product_id} onChange={(event) => setRuleRows((rows) => rows.map((current, currentIndex) => currentIndex === index ? { ...current, product_id: event.target.value } : current))}><option value="">Elegí el producto que consume</option>{products.filter((candidate) => candidate.active && candidate.id !== product.id).map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.name}</option>)}</select><input className="field bg-white" type="number" min="0.000001" step="any" placeholder="Cantidad" value={row.quantity} onChange={(event) => setRuleRows((rows) => rows.map((current, currentIndex) => currentIndex === index ? { ...current, quantity: event.target.value } : current))}/><button type="button" className="btn-secondary" onClick={() => setRuleRows((rows) => rows.filter((_, currentIndex) => currentIndex !== index))}>Quitar</button></div>)}<button type="button" className="btn-secondary" onClick={() => setRuleRows((rows) => [...rows, { product_id: '', quantity: '' }])}><Plus size={16}/>Agregar producto que consume</button></div><div className="mt-4 flex justify-end"><button type="button" className="btn-primary" disabled={savingRules} onClick={saveRules}>{savingRules ? 'Guardando…' : 'Guardar consumo'}</button></div></div>}
       </div>
     </div>
   )

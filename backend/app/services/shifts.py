@@ -320,6 +320,82 @@ def close_shift(
                 }
             )
 
+        # Una venta puede consumir otros productos además del producto vendido.
+        # Ejemplo: una porción de papa vendida consume 1 porción de papa; una
+        # forma de matambre puede consumir también una porción de papa.
+        sale_consumption: dict[uuid.UUID, Decimal] = {}
+        for sale in close_item.sales:
+            sale_form = db.get(ProductPresentation, sale.presentation_id)
+            if not sale_form or not sale_form.consumption_rules:
+                continue
+            for rule in sale_form.consumption_rules:
+                try:
+                    consumed_product_id = uuid.UUID(str(rule["product_id"]))
+                    rule_quantity = Decimal(str(rule["quantity"]))
+                except (KeyError, TypeError, ValueError, ArithmeticError):
+                    raise HTTPException(
+                        status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        f"La configuración de consumo de {sale_form.name} es inválida",
+                    )
+                if rule_quantity <= 0 or consumed_product_id == line.product_id:
+                    raise HTTPException(
+                        status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        f"La configuración de consumo de {sale_form.name} es inválida",
+                    )
+                sale_consumption[consumed_product_id] = (
+                    sale_consumption.get(consumed_product_id, Decimal("0"))
+                    + Decimal(sale.quantity) * rule_quantity
+                )
+
+        consumption_breakdown = []
+        for consumed_product_id, consumed_quantity in sale_consumption.items():
+            consumed_product = _product(db, user.business_id, consumed_product_id)
+            if not consumed_product.active:
+                raise HTTPException(
+                    status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    f"El producto consumido {consumed_product.name} está inactivo",
+                )
+            balance = _locked_balance(db, consumed_product)
+            before = Decimal(balance.quantity)
+            after = before - consumed_quantity
+            if after < 0:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    f"No hay stock suficiente de {consumed_product.name} para las ventas cargadas",
+                )
+            db.add(
+                StockMovement(
+                    business_id=user.business_id,
+                    product_id=consumed_product.id,
+                    movement_type=MovementType.SHIFT_DISPATCH,
+                    original_quantity=consumed_quantity,
+                    presentation_name=consumed_product.base_unit.name,
+                    factor_used=Decimal("1"),
+                    base_quantity=-consumed_quantity,
+                    stock_before=before,
+                    stock_after=after,
+                    user_id=user.id,
+                    reason="Consumo por ventas",
+                    observation=close_item.observation,
+                    reference=f"Cierre de turno: {shift.name}",
+                    idempotency_key=_movement_key(
+                        payload.idempotency_key,
+                        f"sale-consumption-{consumed_product.id}",
+                        line.id,
+                    ),
+                    shift_id=shift.id,
+                )
+            )
+            balance.quantity = after
+            consumption_breakdown.append(
+                {
+                    "product_id": str(consumed_product.id),
+                    "product_name": consumed_product.name,
+                    "quantity": str(consumed_quantity),
+                    "unit": consumed_product.base_unit.abbreviation,
+                }
+            )
+
         if line.automatic_control:
             direct_used = Decimal(close_item.used_quantity)
             used_total = direct_used + sold_total
@@ -373,6 +449,7 @@ def close_shift(
             line.loss_quantity = Decimal("0")
             line.consumed_quantity = used_total
             line.sales_breakdown = sales_breakdown or None
+            line.consumption_breakdown = consumption_breakdown or None
             line.close_observation = close_item.observation
             line.status = "CLOSED"
             line.closed_at = closed_at
@@ -544,6 +621,7 @@ def close_shift(
         line.loss_quantity = loss
         line.consumed_quantity = dispatched - remaining
         line.sales_breakdown = sales_breakdown or None
+        line.consumption_breakdown = consumption_breakdown or None
         line.expected_remaining_quantity = expected_remaining
         line.stock_difference = stock_difference
         line.loss_reason = loss_reason

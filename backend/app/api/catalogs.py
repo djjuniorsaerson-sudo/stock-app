@@ -22,6 +22,7 @@ from app.schemas import (
     NamedCreate,
     PresentationCreate,
     PresentationOut,
+    PresentationUpdate,
     ProductCreate,
     ProductOut,
     ProductUpdate,
@@ -415,10 +416,32 @@ def create_product(payload: ProductCreate, db: Db, user=Depends(require("product
         entity_id=str(item.id),
     )
     for presentation_data in payload.presentations:
+        consumption_product_ids = {rule.product_id for rule in presentation_data.consumption_rules}
+        if item.id in consumption_product_ids:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                "Una forma de venta no puede consumir el mismo producto que vende",
+            )
+        if consumption_product_ids:
+            valid_consumption_ids = set(
+                db.scalars(
+                    select(Product.id).where(
+                        Product.id.in_(consumption_product_ids),
+                        Product.business_id == user.business_id,
+                        Product.active.is_(True),
+                    )
+                ).all()
+            )
+            if valid_consumption_ids != consumption_product_ids:
+                raise HTTPException(
+                    status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    "Uno de los productos consumidos es inválido",
+                )
         presentation = ProductPresentation(
             product_id=item.id,
             created_by_id=user.id,
-            **presentation_data.model_dump(),
+            **presentation_data.model_dump(exclude={"consumption_rules"}),
+            consumption_rules=[rule.model_dump(mode="json") for rule in presentation_data.consumption_rules] or None,
         )
         db.add(presentation)
         _flush_unique(db, "Ya existe una forma con ese nombre para este producto")
@@ -575,7 +598,11 @@ def create_presentation(
     )
     if not source_product:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Producto inválido")
-    item = ProductPresentation(created_by_id=user.id, **payload.model_dump())
+    item = ProductPresentation(
+        created_by_id=user.id,
+        **payload.model_dump(exclude={"consumption_rules"}),
+        consumption_rules=[rule.model_dump(mode="json") for rule in payload.consumption_rules] or None,
+    )
     db.add(item)
     db.flush()
     audit(
@@ -587,6 +614,50 @@ def create_presentation(
         entity_id=str(item.id),
     )
     _commit_unique(db, "Ya existe una presentación con ese nombre para el producto")
+    return item
+
+
+@router.put("/presentations/{presentation_id}", response_model=PresentationOut)
+def update_presentation(
+    presentation_id: uuid.UUID,
+    payload: PresentationUpdate,
+    db: Db,
+    user=Depends(require("presentations.manage")),
+):
+    item = db.scalar(
+        select(ProductPresentation)
+        .join(Product)
+        .where(ProductPresentation.id == presentation_id, Product.business_id == user.business_id)
+    )
+    if not item:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Forma de venta inexistente")
+    valid_products = set(
+        db.scalars(
+            select(Product.id).where(
+                Product.id.in_([rule.product_id for rule in payload.consumption_rules]),
+                Product.business_id == user.business_id,
+                Product.active.is_(True),
+            )
+        ).all()
+    )
+    if len(valid_products) != len({rule.product_id for rule in payload.consumption_rules}):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Uno de los productos consumidos es inválido")
+    if any(rule.product_id == item.product_id for rule in payload.consumption_rules):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "Una forma de venta no puede consumir el mismo producto que vende",
+        )
+    item.consumption_rules = [rule.model_dump(mode="json") for rule in payload.consumption_rules] or None
+    audit(
+        db,
+        business_id=user.business_id,
+        user_id=user.id,
+        action="presentation.consumption_rules_updated",
+        entity_type="product_presentation",
+        entity_id=str(item.id),
+    )
+    db.commit()
+    db.refresh(item)
     return item
 
 

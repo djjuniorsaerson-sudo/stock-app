@@ -125,6 +125,12 @@ class InitialPresentationCreate(BaseModel):
     use_for_consumption: bool = True
     use_for_sale: bool = False
     variable_quantity: bool = False
+    consumption_rules: list["PresentationConsumptionCreate"] = Field(default_factory=list, max_length=20)
+
+
+class PresentationConsumptionCreate(BaseModel):
+    product_id: uuid.UUID
+    quantity: Decimal = Field(gt=0)
 
 
 class OutputSaleFormCreate(BaseModel):
@@ -168,6 +174,11 @@ class PresentationCreate(BaseModel):
     use_for_consumption: bool = True
     use_for_sale: bool = False
     variable_quantity: bool = False
+    consumption_rules: list[PresentationConsumptionCreate] = Field(default_factory=list, max_length=20)
+
+
+class PresentationUpdate(BaseModel):
+    consumption_rules: list[PresentationConsumptionCreate] = Field(default_factory=list, max_length=20)
 
 
 class PresentationOut(ORMModel):
@@ -180,6 +191,7 @@ class PresentationOut(ORMModel):
     use_for_consumption: bool
     use_for_sale: bool
     variable_quantity: bool
+    consumption_rules: list[dict] | None
     active: bool
 
 
@@ -506,6 +518,7 @@ class ShiftItemOut(ORMModel):
     loss_quantity: Decimal | None
     consumed_quantity: Decimal | None
     sales_breakdown: list[dict] | None
+    consumption_breakdown: list[dict] | None
     expected_remaining_quantity: Decimal | None
     stock_difference: Decimal | None
     loss_reason: str | None

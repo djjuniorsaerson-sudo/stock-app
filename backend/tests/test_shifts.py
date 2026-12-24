@@ -92,6 +92,83 @@ def test_shift_dispatch_return_loss_and_consumption(auth_client, seeded):
     assert types.count("LOSS") == 1
 
 
+def test_sale_form_consumes_configured_product(auth_client, seeded):
+    potatoes = auth_client.post(
+        "/api/products",
+        json={
+            "internal_code": "PAPA-CONSUMO",
+            "name": "Porciones de papa",
+            "base_unit_id": str(seeded["unit"].id),
+        },
+    ).json()
+    auth_client.post(
+        "/api/entries",
+        json={
+            "product_id": potatoes["id"],
+            "quantity": "36",
+            "idempotency_key": str(uuid.uuid4()),
+        },
+    )
+    matambre = auth_client.post(
+        "/api/products",
+        json={
+            "internal_code": "MAT-CONSUMO",
+            "name": "Matambre para vender",
+            "base_unit_id": str(seeded["unit"].id),
+            "presentations": [
+                {
+                    "name": "Matambre para 1",
+                    "conversion_factor": "1",
+                    "use_for_sale": True,
+                    "consumption_rules": [
+                        {"product_id": potatoes["id"], "quantity": "1"}
+                    ],
+                }
+            ],
+        },
+    ).json()
+    sale_form = auth_client.get(f"/api/presentations?product_id={matambre['id']}").json()[0]
+    assert sale_form["consumption_rules"][0]["product_id"] == potatoes["id"]
+    auth_client.post(
+        "/api/entries",
+        json={
+            "product_id": matambre["id"],
+            "quantity": "10",
+            "idempotency_key": str(uuid.uuid4()),
+        },
+    )
+    opened = auth_client.post(
+        "/api/shifts",
+        json={
+            "name": "Turno ventas",
+            "business_date": date.today().isoformat(),
+            "idempotency_key": str(uuid.uuid4()),
+            "items": [{"product_id": matambre["id"], "quantity": "10"}],
+        },
+    ).json()
+    line = opened["items"][0]
+    closed = auth_client.post(
+        f"/api/shifts/{opened['id']}/close",
+        json={
+            "idempotency_key": str(uuid.uuid4()),
+            "items": [
+                {
+                    "shift_item_id": line["id"],
+                    "remaining_quantity": "0",
+                    "sales": [{"presentation_id": sale_form["id"], "quantity": "10"}],
+                }
+            ],
+        },
+    )
+    assert closed.status_code == 200, closed.text
+    closed_item = closed.json()["items"][0]
+    assert closed_item["consumption_breakdown"][0]["quantity"] == "10"
+    stock = {
+        row["product_id"]: row["quantity"] for row in auth_client.get("/api/stock").json()
+    }
+    assert stock[potatoes["id"]] == "26.000000"
+
+
 def test_shift_products_can_be_closed_separately(auth_client, seeded):
     chicken, _ = setup_chicken_stock(auth_client, seeded)
     potatoes = auth_client.post(
