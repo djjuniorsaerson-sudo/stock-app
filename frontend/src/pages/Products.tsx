@@ -104,6 +104,7 @@ export function Products() {
   const [directSales, setDirectSales] = useState<OutputSaleDraft[]>([])
   const [allowReturn, setAllowReturn] = useState(true)
   const [allowReusable, setAllowReusable] = useState(false)
+  const [reuseProductName, setReuseProductName] = useState('')
   const [allowLoss, setAllowLoss] = useState(true)
   const [controlFrequency, setControlFrequency] = useState<ControlFrequency>('MANUAL')
   const [presentationProduct, setPresentationProduct] = useState<Product | null>(null)
@@ -163,6 +164,7 @@ export function Products() {
     setDirectSales([])
     setAllowReturn(true)
     setAllowReusable(false)
+    setReuseProductName('')
     setAllowLoss(true)
     setControlFrequency('MANUAL')
     setOpen(true)
@@ -240,6 +242,10 @@ export function Products() {
         }
       }
     }
+    if (step === 5 && allowReusable && !reuseProductName.trim()) {
+      setError('Indicá en qué producto se reutiliza lo que sobra.')
+      return
+    }
     setStep((current) => Math.min(6, current + 1))
   }
 
@@ -289,6 +295,7 @@ export function Products() {
           minimum_stock: minimum || null,
           allow_return_to_stock: allowReturn,
           allow_reusable: allowReusable,
+          reuse_product_name: allowReusable && reuseProductName.trim() ? reuseProductName.trim() : null,
           allow_loss: allowLoss,
           control_frequency: controlFrequency,
           presentations: [...drafts.map((draft) => ({
@@ -556,7 +563,7 @@ export function Products() {
                     ['WEEKLY', 'Una vez por semana', 'Descartables u otros productos que contás semanalmente.'],
                     ['MANUAL', 'Sólo cuando yo quiera', 'No aparece automáticamente en ningún control.'],
                   ] as const).map(([value, title, help]) => <label key={value} className={`cursor-pointer rounded-xl border p-4 ${controlFrequency === value ? 'border-blue-400 bg-blue-50' : 'border-slate-200'}`}><span className="flex items-center gap-2 font-bold"><input type="radio" name="control-frequency" value={value} checked={controlFrequency === value} onChange={() => setControlFrequency(value)}/>{title}</span><span className="mt-2 block text-sm text-slate-500">{help}</span></label>)}</div></div>
-                  <div className="mt-5 grid gap-4 sm:grid-cols-3"><label className={`cursor-pointer rounded-xl border p-5 ${allowReturn ? 'border-emerald-400 bg-emerald-50' : 'border-slate-200'}`}><span className="flex items-center gap-2 font-bold"><input type="checkbox" checked={allowReturn} onChange={(event) => setAllowReturn(event.target.checked)}/><Recycle size={19}/>Vuelve al depósito</span><span className="mt-2 block text-sm text-slate-500">Quedó sin usar y vuelve al stock.</span></label><label className={`cursor-pointer rounded-xl border p-5 ${allowReusable ? 'border-blue-400 bg-blue-50' : 'border-slate-200'}`}><span className="flex items-center gap-2 font-bold"><input type="checkbox" checked={allowReusable} onChange={(event) => setAllowReusable(event.target.checked)}/><Recycle size={19}/>Se reutiliza</span><span className="mt-2 block text-sm text-slate-500">Quedó preparado y puede usarse después.</span></label><label className={`cursor-pointer rounded-xl border p-5 ${allowLoss ? 'border-red-400 bg-red-50' : 'border-slate-200'}`}><span className="flex items-center gap-2 font-bold"><input type="checkbox" checked={allowLoss} onChange={(event) => setAllowLoss(event.target.checked)}/><TriangleAlert size={19}/>Se descarta</span><span className="mt-2 block text-sm text-slate-500">Se secó, venció, rompió o quedó en mal estado.</span></label></div>
+                  <div className="mt-5 grid gap-4 sm:grid-cols-3"><label className={`cursor-pointer rounded-xl border p-5 ${allowReturn ? 'border-emerald-400 bg-emerald-50' : 'border-slate-200'}`}><span className="flex items-center gap-2 font-bold"><input type="checkbox" checked={allowReturn} onChange={(event) => setAllowReturn(event.target.checked)}/><Recycle size={19}/>Vuelve al depósito</span><span className="mt-2 block text-sm text-slate-500">Quedó sin usar y vuelve al stock.</span></label><label className={`cursor-pointer rounded-xl border p-5 ${allowReusable ? 'border-blue-400 bg-blue-50' : 'border-slate-200'}`}><span className="flex items-center gap-2 font-bold"><input type="checkbox" checked={allowReusable} onChange={(event) => { setAllowReusable(event.target.checked); if (!event.target.checked) setReuseProductName('') }}/><Recycle size={19}/>Se reutiliza</span><span className="mt-2 block text-sm text-slate-500">Quedó preparado y puede usarse después.</span>{allowReusable && <span className="mt-4 block"><label className="label" htmlFor="reuse-product-name">¿En qué se reutiliza?</label><input id="reuse-product-name" className="field mt-1 bg-white" value={reuseProductName} onChange={(event) => setReuseProductName(event.target.value)} placeholder="Ej.: Pollo para empanadas"/><span className="mt-1 block text-xs text-blue-800">La app creará ese producto y lo elegirá automáticamente al cerrar.</span></span>}</label><label className={`cursor-pointer rounded-xl border p-5 ${allowLoss ? 'border-red-400 bg-red-50' : 'border-slate-200'}`}><span className="flex items-center gap-2 font-bold"><input type="checkbox" checked={allowLoss} onChange={(event) => setAllowLoss(event.target.checked)}/><TriangleAlert size={19}/>Se descarta</span><span className="mt-2 block text-sm text-slate-500">Se secó, venció, rompió o quedó en mal estado.</span></label></div>
                 </section>}
 
                 {step === 6 && <section>
@@ -565,7 +572,7 @@ export function Products() {
                     <div><span className="text-xs font-bold uppercase tracking-wide text-slate-500">Producto original</span><p className="mt-1 text-lg font-bold">{name}</p><p className="text-sm text-slate-600">El stock se verá en {selectedUnit?.name ?? 'la unidad elegida'}.</p></div>
                     <div className="border-t border-slate-200 pt-4"><span className="text-xs font-bold uppercase tracking-wide text-slate-500">Cómo se mueve</span>{drafts.length === 0 && directSales.length === 0 ? <p className="mt-1 text-sm">Se carga y descuenta directamente en {selectedUnit?.name}.</p> : <ul className="mt-2 space-y-1 text-sm">{drafts.map((draft) => <li key={draft.id}>• 1 {draft.name} equivale a {formatQty(draft.conversionFactor)} {selectedUnit?.name}.</li>)}{directSales.map((form) => { const saleUnit = units.find((unit) => unit.id === form.unitId); return <li key={form.id}>• {form.name}: {formatQty(form.conversionFactor)} {saleUnit?.abbreviation}.</li> })}</ul>}</div>
                   <div className="border-t border-slate-200 pt-4"><span className="text-xs font-bold uppercase tracking-wide text-slate-500">Producto resultante</span>{transformations.length === 0 ? <p className="mt-1 text-sm">No se transforma.</p> : <><ul className="mt-2 space-y-3 text-sm">{transformations.map((draft) => { const resultUnit = units.find((unit) => unit.id === draft.outputUnitId); return <li key={draft.id}>• <strong>{name}</strong> se transforma en <strong>{draft.outputName}</strong>, medido en {resultUnit?.name}.{draft.outputSalesForms.length > 0 && <span className="mt-1 block pl-3 text-xs text-slate-600">Se venderá como: {draft.outputSalesForms.map((form) => { const saleUnit = units.find((unit) => unit.id === form.unitId); return `${form.name} (${formatQty(form.conversionFactor)} ${saleUnit?.abbreviation ?? ''})` }).join(', ')}.</span>}</li> })}</ul><p className="mt-2 text-xs font-semibold text-blue-700">La cantidad usada se indicará al iniciar la producción y el resultado real al cerrarla.</p></>}</div>
-                    <div className="border-t border-slate-200 pt-4"><span className="text-xs font-bold uppercase tracking-wide text-slate-500">Sobrantes permitidos</span><p className="mt-1 text-sm">{[allowReturn && 'volver al depósito', allowReusable && 'reutilizarse', allowLoss && 'descartarse'].filter(Boolean).join(', ') || 'ninguna opción'}</p></div>
+                    <div className="border-t border-slate-200 pt-4"><span className="text-xs font-bold uppercase tracking-wide text-slate-500">Sobrantes permitidos</span><p className="mt-1 text-sm">{[allowReturn && 'volver al depósito', allowReusable && 'reutilizarse', allowLoss && 'descartarse'].filter(Boolean).join(', ') || 'ninguna opción'}</p>{allowReusable && reuseProductName.trim() && <p className="mt-1 text-sm font-semibold text-blue-700">La reutilización irá a: {reuseProductName.trim()}.</p>}</div>
                     <div className="border-t border-slate-200 pt-4"><span className="text-xs font-bold uppercase tracking-wide text-slate-500">Cuándo se controla</span><p className="mt-1 text-sm">{controlFrequency === 'SHIFT' ? 'Aparecerá en cada turno y se descontará al cerrar.' : controlFrequency === 'WEEKLY' ? 'Aparecerá en el control semanal, separando uso normal y pérdida.' : 'Se cargará manualmente cuando haga falta.'}</p></div>
                   </div>
                 </section>}

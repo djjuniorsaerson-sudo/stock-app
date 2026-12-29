@@ -192,7 +192,7 @@ export function Shifts() {
     const chosenItems = shift.items.filter((item) => item.status !== 'CLOSED' && chosenIds.has(item.id))
     if (!chosenItems.length) return
     setClosing(shift)
-    setCloseLines(chosenItems.map((item) => ({ shiftItemId: item.id, remaining: item.output_name || item.automatic_control ? '0' : '', reusable: '0', reuseProductId: '', loss: '0', reason: '', observation: '', actualOutput: '', used: '', sales: {} })))
+    setCloseLines(chosenItems.map((item) => ({ shiftItemId: item.id, remaining: item.output_name || item.automatic_control ? '0' : '', reusable: '0', reuseProductId: products.find((product) => product.id === item.product_id)?.default_reuse_product_id ?? '', loss: '0', reason: '', observation: '', actualOutput: '', used: '', sales: {} })))
     setCloseStep(1)
     setObservation('')
     setCloseKey(idempotencyKey())

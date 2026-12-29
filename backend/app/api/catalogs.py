@@ -398,7 +398,7 @@ def create_product(payload: ProductCreate, db: Db, user=Depends(require("product
                 "La unidad de resultado de una transformación es inválida",
             )
 
-    product_data = payload.model_dump(exclude={"presentations", "transformations"})
+    product_data = payload.model_dump(exclude={"presentations", "transformations", "reuse_product_name"})
     frequency = "SHIFT" if payload.auto_add_to_shift and payload.control_frequency == "MANUAL" else payload.control_frequency
     product_data["control_frequency"] = frequency
     product_data["auto_add_to_shift"] = frequency == "SHIFT"
@@ -407,6 +407,15 @@ def create_product(payload: ProductCreate, db: Db, user=Depends(require("product
     item = Product(business_id=user.business_id, created_by_id=user.id, **product_data)
     db.add(item)
     _flush_unique(db, "Ya existe un producto con ese código")
+    if payload.reuse_product_name:
+        if not payload.allow_reusable:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Marcá que el producto puede reutilizarse")
+        if payload.reuse_product_name.strip().casefold() == item.name.strip().casefold():
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "El producto reutilizado debe tener otro nombre")
+        reuse_product = _get_or_create_output_product(
+            db, user=user, source=item, name=payload.reuse_product_name, unit_id=item.base_unit_id
+        )
+        item.default_reuse_product_id = reuse_product.id
     audit(
         db,
         business_id=user.business_id,

@@ -506,13 +506,14 @@ def close_shift(
             )
         reuse_product = None
         reuse_destination = None
-        if reusable and not close_item.reuse_product_id:
+        selected_reuse_product_id = close_item.reuse_product_id or line.product.default_reuse_product_id
+        if reusable and not selected_reuse_product_id:
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_ENTITY,
                 f"Elegí el producto que recibe la reutilización de {line.product.name}",
             )
         if reusable:
-            reuse_product = _product(db, user.business_id, close_item.reuse_product_id)
+            reuse_product = _product(db, user.business_id, selected_reuse_product_id)
             if not reuse_product.active:
                 raise HTTPException(
                     status.HTTP_422_UNPROCESSABLE_ENTITY,

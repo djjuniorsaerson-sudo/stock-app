@@ -96,6 +96,7 @@ class ProductCreate(BaseModel):
     minimum_stock: Decimal | None = Field(default=None, ge=0)
     allow_return_to_stock: bool = True
     allow_reusable: bool = False
+    reuse_product_name: str | None = Field(default=None, min_length=2, max_length=160)
     allow_loss: bool = True
     auto_add_to_shift: bool = False
     control_frequency: str = Field(default="MANUAL", pattern="^(MANUAL|SHIFT|WEEKLY)$")
@@ -111,6 +112,7 @@ class ProductUpdate(BaseModel):
     minimum_stock: Decimal | None = Field(default=None, ge=0)
     allow_return_to_stock: bool | None = None
     allow_reusable: bool | None = None
+    default_reuse_product_id: uuid.UUID | None = None
     allow_loss: bool | None = None
     auto_add_to_shift: bool | None = None
     control_frequency: str | None = Field(default=None, pattern="^(MANUAL|SHIFT|WEEKLY)$")
@@ -158,6 +160,7 @@ class ProductOut(ORMModel):
     minimum_stock: Decimal | None
     allow_return_to_stock: bool
     allow_reusable: bool
+    default_reuse_product_id: uuid.UUID | None
     allow_loss: bool
     production_only: bool
     auto_add_to_shift: bool

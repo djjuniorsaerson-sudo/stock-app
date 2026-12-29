@@ -168,6 +168,7 @@ class Product(Base):
     minimum_stock: Mapped[Decimal | None] = mapped_column(Numeric(20, 6))
     allow_return_to_stock: Mapped[bool] = mapped_column(Boolean, default=True)
     allow_reusable: Mapped[bool] = mapped_column(Boolean, default=False)
+    default_reuse_product_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("products.id"))
     allow_loss: Mapped[bool] = mapped_column(Boolean, default=True)
     production_only: Mapped[bool] = mapped_column(Boolean, default=False)
     auto_add_to_shift: Mapped[bool] = mapped_column(Boolean, default=False)
