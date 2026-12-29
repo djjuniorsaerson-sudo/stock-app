@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { ArrowRight, BookOpen, CheckCircle2, ChefHat, PackagePlus, Plus, Trash2, X } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { api, formatQty, idempotencyKey } from '../lib/api'
-import type { Product, Recipe, StockRow, Unit } from '../types'
+import type { Product, Recipe, RecipeGroup, StockRow, Unit } from '../types'
 
 type IngredientDraft = { id: string; productId: string; quantity: string }
 const newIngredient = (): IngredientDraft => ({ id: idempotencyKey(), productId: '', quantity: '' })
@@ -12,6 +12,7 @@ export function Recipes() {
   const [recipes, setRecipes] = useState<Recipe[]>([])
   const [products, setProducts] = useState<Product[]>([])
   const [units, setUnits] = useState<Unit[]>([])
+  const [groups, setGroups] = useState<RecipeGroup[]>([])
   const [stock, setStock] = useState<StockRow[]>([])
   const [loading, setLoading] = useState(true)
   const [open, setOpen] = useState(false)
@@ -35,11 +36,14 @@ export function Recipes() {
   const [success, setSuccess] = useState('')
   const [recipeSearch, setRecipeSearch] = useState('')
   const [groupFilter, setGroupFilter] = useState('')
+  const [groupManagerOpen, setGroupManagerOpen] = useState(false)
+  const [newGroupName, setNewGroupName] = useState('')
+  const [savingGroup, setSavingGroup] = useState(false)
 
   const load = () => Promise.all([
-    api<Recipe[]>('/recipes'), api<Product[]>('/products'), api<Unit[]>('/units'), api<StockRow[]>('/stock?page_size=200'),
-  ]).then(([recipeRows, productRows, unitRows, stockRows]) => {
-    setRecipes(recipeRows); setProducts(productRows); setUnits(unitRows); setStock(stockRows)
+    api<Recipe[]>('/recipes'), api<RecipeGroup[]>('/recipes/groups'), api<Product[]>('/products'), api<Unit[]>('/units'), api<StockRow[]>('/stock?page_size=200'),
+  ]).then(([recipeRows, groupRows, productRows, unitRows, stockRows]) => {
+    setRecipes(recipeRows); setGroups(groupRows); setProducts(productRows); setUnits(unitRows); setStock(stockRows)
   }).finally(() => setLoading(false))
 
   useEffect(() => { load() }, [])
@@ -108,6 +112,21 @@ export function Recipes() {
     }
   }
 
+  async function createGroup() {
+    if (!newGroupName.trim()) return
+    setSavingGroup(true); setError('')
+    try {
+      const group = await api<RecipeGroup>('/recipes/groups', { method: 'POST', body: JSON.stringify({ name: newGroupName.trim() }) })
+      setGroups(current => [...current, group].sort((a, b) => a.name.localeCompare(b.name)))
+      setGroupName(group.name)
+      setNewGroupName('')
+      setGroupManagerOpen(false)
+      setSuccess('Grupo creado.')
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'No se pudo crear el grupo')
+    } finally { setSavingGroup(false) }
+  }
+
   function beginProduction(recipe: Recipe) {
     setProducing(recipe)
     setProductionQuantity(formatInputNumber(Number(recipe.output_quantity)))
@@ -135,7 +154,6 @@ export function Recipes() {
   const quantityToProduce = Number(productionQuantity || 0)
   const invalidUsage = producing?.ingredients.some(item => Number(ingredientUsage[item.product_id] || 0) <= 0) ?? true
   const shortages = producing?.ingredients.filter(item => Number(stockById[item.product_id]?.quantity ?? 0) < Number(ingredientUsage[item.product_id] || 0)) ?? []
-  const groups = useMemo(() => Array.from(new Set(recipes.map(recipe => recipe.group_name).filter(Boolean) as string[])).sort((a, b) => a.localeCompare(b)), [recipes])
   const visibleRecipes = recipes.filter(recipe => {
     const query = recipeSearch.trim().toLowerCase()
     return (!groupFilter || recipe.group_name === groupFilter)
@@ -163,13 +181,13 @@ export function Recipes() {
     {!open && !producing && error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
     <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"><div><p className="text-sm font-medium text-brand-700">Producción por ingredientes</p><h2 className="mt-1 text-2xl font-bold">Recetario</h2><p className="mt-1 text-sm text-slate-500">Definí qué lleva cada comida y producila descontando el stock automáticamente.</p></div>{can('products.edit') && <button className="btn-primary" onClick={beginRecipe}><Plus size={17} />Nueva receta</button>}</div>
 
-    {!loading && recipes.length > 0 && <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_220px]"><input className="field bg-white" value={recipeSearch} onChange={event => setRecipeSearch(event.target.value)} placeholder="Buscar receta o producto terminado…"/><select className="field bg-white" value={groupFilter} onChange={event => setGroupFilter(event.target.value)}><option value="">Todos los grupos</option>{groups.map(group => <option key={group} value={group}>{group}</option>)}</select></div>}
+    {!loading && <div className="flex flex-col gap-3"><div className="flex justify-end"><button type="button" className="btn-secondary" onClick={() => setGroupManagerOpen(value => !value)}>{groupManagerOpen ? 'Cerrar grupos' : 'Crear grupo'}</button></div>{groupManagerOpen && <div className="rounded-xl border border-blue-200 bg-blue-50 p-4"><p className="font-bold text-blue-950">Crear un grupo de recetas</p><p className="mt-1 text-sm text-blue-800">Después lo vas a poder elegir al crear o editar una receta.</p><div className="mt-3 flex gap-2"><input className="field bg-white" value={newGroupName} onChange={event => setNewGroupName(event.target.value)} placeholder="Ej.: Empanadas"/><button type="button" className="btn-primary shrink-0" disabled={savingGroup || newGroupName.trim().length < 2} onClick={createGroup}>{savingGroup ? 'Creando…' : 'Crear grupo'}</button></div></div>}{recipes.length > 0 && <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_220px]"><input className="field bg-white" value={recipeSearch} onChange={event => setRecipeSearch(event.target.value)} placeholder="Buscar receta o producto terminado…"/><select className="field bg-white" value={groupFilter} onChange={event => setGroupFilter(event.target.value)}><option value="">Todos los grupos</option>{groups.map(group => <option key={group.id} value={group.name}>{group.name}</option>)}</select></div>}</div>}
     {loading ? <div className="panel p-8 text-center text-sm text-slate-500">Cargando recetas…</div> : visibleRecipes.length ? <div className="grid gap-4 lg:grid-cols-2">{visibleRecipes.map(recipe => <article key={recipe.id} className="panel overflow-hidden"><div className="flex items-start gap-3 border-b border-slate-200 p-5"><span className="grid h-11 w-11 shrink-0 place-items-center rounded-lg bg-amber-50 text-amber-700"><BookOpen size={22} /></span><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h3 className="font-bold">{recipe.name}</h3>{recipe.group_name && <span className="rounded-full bg-slate-100 px-2 py-1 text-[11px] font-semibold text-slate-600">{recipe.group_name}</span>}</div><p className="mt-1 text-sm text-slate-500">Receta de referencia para {formatQty(recipe.output_quantity)} {recipe.output_unit} de <strong>{recipe.output_product_name}</strong></p></div>{can('shifts.create') && <button className="btn-primary" onClick={() => beginProduction(recipe)}><ChefHat size={16} />Producir</button>}</div><div className="p-5"><p className="text-xs font-bold uppercase tracking-wide text-slate-500">Ingredientes de referencia</p><ul className="mt-3 divide-y divide-slate-100">{recipe.ingredients.map(item => <li key={item.id} className="flex items-center justify-between gap-3 py-2 text-sm"><span>{item.product_name}</span><strong>{formatQty(item.quantity)} {item.unit}</strong></li>)}</ul>{recipe.notes && <p className="mt-4 rounded-lg bg-slate-50 p-3 text-sm text-slate-600">{recipe.notes}</p>}<div className="mt-4 flex justify-end gap-2 border-t border-slate-100 pt-3">{can('products.edit') && <><button type="button" className="btn-secondary" onClick={() => beginEditRecipe(recipe)}>Editar</button><button type="button" className="btn-secondary text-red-700 hover:bg-red-50" onClick={() => removeRecipe(recipe)}><Trash2 size={16}/>Eliminar</button></>}</div></div></article>)}</div> : <div className="panel p-8 text-center"><BookOpen className="mx-auto text-slate-400" size={34} /><h3 className="mt-3 font-bold">{recipes.length ? 'No encontramos recetas' : 'Todavía no hay recetas'}</h3><p className="mt-1 text-sm text-slate-500">{recipes.length ? 'Probá con otro texto o grupo.' : 'Creá la primera para empezar a producir comidas.'}</p></div>}
 
     {open && <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-slate-900/45 p-3"><div role="dialog" aria-modal="true" aria-labelledby="recipe-title" className="panel my-auto w-full max-w-3xl overflow-hidden">
       <div className="flex items-start justify-between border-b border-slate-200 px-5 py-4"><div><p className="text-sm font-medium text-brand-700">{editingRecipe ? 'Editar receta' : 'Nueva receta'}</p><h3 id="recipe-title" className="mt-1 text-xl font-bold">¿Qué comida vas a preparar?</h3></div><button aria-label="Cerrar" className="p-2" onClick={() => setOpen(false)}><X size={20} /></button></div>
       <div className="max-h-[72vh] space-y-5 overflow-y-auto p-5">
-        <div className="grid gap-3 sm:grid-cols-2"><div><label className="label" htmlFor="recipe-name">Nombre de la receta</label><input id="recipe-name" className="field" value={name} onChange={event => setName(event.target.value)} placeholder="Ej.: Empanadas de pollo" /></div><div><label className="label" htmlFor="recipe-group">Grupo <span className="font-normal text-slate-400">(opcional)</span></label><input id="recipe-group" className="field" value={groupName} onChange={event => setGroupName(event.target.value)} placeholder="Ej.: Empanadas, Carnes, Salsas" /></div></div>
+        <div className="grid gap-3 sm:grid-cols-2"><div><label className="label" htmlFor="recipe-name">Nombre de la receta</label><input id="recipe-name" className="field" value={name} onChange={event => setName(event.target.value)} placeholder="Ej.: Empanadas de pollo" /></div><div><label className="label" htmlFor="recipe-group">Grupo</label><div className="flex gap-2"><select id="recipe-group" className="field" value={groupName} onChange={event => setGroupName(event.target.value)}><option value="">Sin grupo</option>{groupName && !groups.some(group => group.name === groupName) && <option value={groupName}>{groupName}</option>}{groups.map(group => <option key={group.id} value={group.name}>{group.name}</option>)}</select><button type="button" className="btn-secondary shrink-0" onClick={() => setGroupManagerOpen(true)}>Nuevo</button></div></div></div>
         <section className="rounded-xl border border-slate-200 p-4">
           <h4 className="font-bold">¿Qué producto vas a obtener?</h4><p className="mt-1 text-sm text-slate-500">La cantidad producida se sumará al stock de este producto.</p>
           <div className="mt-3 grid gap-2 sm:grid-cols-2">

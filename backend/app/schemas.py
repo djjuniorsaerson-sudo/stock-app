@@ -217,6 +217,16 @@ class RecipeIngredientCreate(BaseModel):
     quantity: Decimal = Field(gt=0)
 
 
+class RecipeGroupCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=100)
+
+
+class RecipeGroupOut(ORMModel):
+    id: uuid.UUID
+    name: str
+    active: bool
+
+
 class RecipeOutputProductCreate(BaseModel):
     name: str = Field(min_length=2, max_length=160)
     base_unit_id: uuid.UUID

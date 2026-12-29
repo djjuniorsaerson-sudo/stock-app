@@ -13,4 +13,5 @@ export type ShiftItem = { id:string; product_id:string; product_name:string; uni
 export type InventoryShift = { id:string; name:string; business_date:string; status:'OPEN'|'CLOSED'; opened_at:string; closed_at:string|null; opened_by_id:string; closed_by_id:string|null; observation:string|null; close_observation:string|null; source:string; external_reference:string|null; items:ShiftItem[] }
 export type RecipeIngredient = { id:string; product_id:string; product_name:string; quantity:string; unit:string }
 export type Recipe = { id:string; name:string; group_name:string|null; output_product_id:string; output_product_name:string; output_quantity:string; output_unit:string; notes:string|null; active:boolean; ingredients:RecipeIngredient[] }
+export type RecipeGroup = { id:string; name:string; active:boolean }
 

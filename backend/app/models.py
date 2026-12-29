@@ -258,6 +258,17 @@ class Recipe(Base):
         return self.output_product.base_unit.abbreviation
 
 
+class RecipeGroup(Base):
+    __tablename__ = "recipe_groups"
+    __table_args__ = (UniqueConstraint("business_id", "name"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    business_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("businesses.id"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_by_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+
+
 class RecipeIngredient(Base):
     __tablename__ = "recipe_ingredients"
     __table_args__ = (UniqueConstraint("recipe_id", "product_id"),)
