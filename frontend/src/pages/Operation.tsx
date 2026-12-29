@@ -1,7 +1,7 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
 import { Boxes, Camera, CheckCircle2, ChevronLeft, Info, PackagePlus, Search, Trash2, TriangleAlert } from 'lucide-react'
 import { api, formatQty, idempotencyKey } from '../lib/api'
-import type { LossReason, Movement, Presentation, Product, StockRow } from '../types'
+import type { Category, LossReason, Movement, Presentation, Product, StockRow } from '../types'
 
 const MAX_PHOTO_BYTES = 8 * 1024 * 1024
 const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp']
@@ -9,11 +9,13 @@ const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp']
 export function Operation({ type }: { type: 'entry' | 'loss' }) {
   const entry = type === 'entry'
   const [products, setProducts] = useState<Product[]>([])
+  const [categories, setCategories] = useState<Category[]>([])
   const [stock, setStock] = useState<StockRow[]>([])
   const [presentations, setPresentations] = useState<Presentation[]>([])
   const [lossReasons, setLossReasons] = useState<LossReason[]>([])
   const [productId, setProductId] = useState('')
   const [productSearch, setProductSearch] = useState('')
+  const [categoryFilter, setCategoryFilter] = useState('')
   const [presentationId, setPresentationId] = useState('')
   const [quantity, setQuantity] = useState('')
   const [reason, setReason] = useState('')
@@ -31,6 +33,7 @@ export function Operation({ type }: { type: 'entry' | 'loss' }) {
 
   useEffect(() => {
     api<Product[]>('/products').then(setProducts)
+    api<Category[]>('/categories').then(setCategories)
     api<StockRow[]>('/stock?page_size=200').then(setStock)
     if (!entry) api<LossReason[]>('/loss-reasons?active_only=true').then(setLossReasons)
   }, [])
@@ -50,7 +53,7 @@ export function Operation({ type }: { type: 'entry' | 'loss' }) {
   const current = Number(stock.find((item) => item.product_id === productId)?.quantity ?? 0)
   const selectedProduct = products.find((item) => item.id === productId)
   const matchingProducts = products
-    .filter((item) => item.active && (!entry || !item.production_only) && `${item.internal_code} ${item.name}`.toLowerCase().includes(productSearch.toLowerCase()))
+    .filter((item) => item.active && (!entry || !item.production_only) && (!categoryFilter || item.category_id === categoryFilter) && `${item.internal_code} ${item.name}`.toLowerCase().includes(productSearch.toLowerCase()))
     .sort((a, b) => a.name.localeCompare(b.name))
   const productOptions = matchingProducts
   const presentation = presentations.find((item) => item.id === presentationId)
@@ -180,10 +183,19 @@ export function Operation({ type }: { type: 'entry' | 'loss' }) {
       <form onSubmit={submit} className="grid gap-6 lg:grid-cols-[1fr_330px]">
         {!productId ? (
           <section className="lg:col-span-2">
-            <div className="relative mb-4 w-full sm:max-w-sm">
-              <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={18}/>
-              <label className="sr-only" htmlFor="operation-product-search">Buscar producto</label>
-              <input id="operation-product-search" className="field bg-white pl-10" value={productSearch} onChange={(event) => setProductSearch(event.target.value)} placeholder="Buscar producto…" autoComplete="off"/>
+            <div className="mb-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_220px]">
+              <div className="relative w-full sm:max-w-sm">
+                <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={18}/>
+                <label className="sr-only" htmlFor="operation-product-search">Buscar producto</label>
+                <input id="operation-product-search" className="field bg-white pl-10" value={productSearch} onChange={(event) => setProductSearch(event.target.value)} placeholder="Buscar producto…" autoComplete="off"/>
+              </div>
+              <div>
+                <label className="sr-only" htmlFor="operation-category-filter">Filtrar por categoría</label>
+                <select id="operation-category-filter" className="field bg-white" value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}>
+                  <option value="">Todas las categorías</option>
+                  {categories.filter((category) => category.active).sort((a, b) => a.name.localeCompare(b.name)).map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
+                </select>
+              </div>
             </div>
             {productOptions.length ? <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">{productOptions.map((item) => {
               const row = stock.find((stockItem) => stockItem.product_id === item.id)
