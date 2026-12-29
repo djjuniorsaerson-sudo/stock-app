@@ -169,3 +169,30 @@ def test_recipe_scales_to_requested_quantity_and_accepts_real_usage(auth_client,
     }
     assert stock[meat["id"]] == Decimal("16.5")
     assert stock[empanadas["id"]] == Decimal("100")
+
+
+def test_recipe_group_can_be_edited_and_archived(auth_client, seeded):
+    filling = create_product(auth_client, seeded, "PIC-GRUPO", "Relleno agrupado")
+    output = create_product(auth_client, seeded, "EMP-GRUPO", "Empanada agrupada")
+    payload = {
+        "name": "Receta agrupada",
+        "group_name": "Empanadas",
+        "output_product_id": output["id"],
+        "output_quantity": "12",
+        "ingredients": [{"product_id": filling["id"], "quantity": "1"}],
+    }
+    created = auth_client.post("/api/recipes", json=payload)
+    assert created.status_code == 201
+    recipe = created.json()
+    assert recipe["group_name"] == "Empanadas"
+
+    updated = auth_client.put(
+        f"/api/recipes/{recipe['id']}",
+        json={**payload, "name": "Receta agrupada editada", "group_name": "Carnes"},
+    )
+    assert updated.status_code == 200
+    assert updated.json()["group_name"] == "Carnes"
+
+    removed = auth_client.delete(f"/api/recipes/{recipe['id']}")
+    assert removed.status_code == 204
+    assert all(row["id"] != recipe["id"] for row in auth_client.get("/api/recipes").json())

@@ -236,6 +236,7 @@ class Recipe(Base):
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     business_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("businesses.id"), index=True)
     name: Mapped[str] = mapped_column(String(160))
+    group_name: Mapped[str | None] = mapped_column(String(100))
     output_product_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("products.id"), index=True)
     output_quantity: Mapped[Decimal] = mapped_column(Numeric(20, 6))
     notes: Mapped[str | None] = mapped_column(Text)

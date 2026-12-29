@@ -145,6 +145,7 @@ def create_recipe(db: Session, *, user: User, payload: RecipeCreate) -> Recipe:
     recipe = Recipe(
         business_id=user.business_id,
         name=payload.name.strip(),
+        group_name=payload.group_name.strip() if payload.group_name else None,
         output_product_id=output.id,
         output_quantity=payload.output_quantity,
         notes=payload.notes.strip() if payload.notes else None,
@@ -178,10 +179,15 @@ def update_recipe(
     recipe = get_recipe(db, user=user, recipe_id=recipe_id)
     _validated_products(db, user, payload.output_product_id, payload)
     recipe.name = payload.name.strip()
+    recipe.group_name = payload.group_name.strip() if payload.group_name else None
     recipe.output_product_id = payload.output_product_id
     recipe.output_quantity = payload.output_quantity
     recipe.notes = payload.notes.strip() if payload.notes else None
     recipe.active = payload.active
+    # Vaciar primero evita que SQLite/PostgreSQL choque con la restricción
+    # única al reemplazar ingredientes por otros nuevos en la misma receta.
+    recipe.ingredients.clear()
+    db.flush()
     recipe.ingredients = [
         RecipeIngredient(product_id=item.product_id, quantity=item.quantity)
         for item in payload.ingredients
@@ -200,6 +206,20 @@ def update_recipe(
         db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "Ya existe una receta con ese nombre")
     return get_recipe(db, user=user, recipe_id=recipe.id)
+
+
+def delete_recipe(db: Session, *, user: User, recipe_id: uuid.UUID) -> None:
+    recipe = get_recipe(db, user=user, recipe_id=recipe_id)
+    recipe.active = False
+    audit(
+        db,
+        business_id=user.business_id,
+        user_id=user.id,
+        action="recipe.archived",
+        entity_type="recipe",
+        entity_id=str(recipe.id),
+    )
+    db.commit()
 
 
 def produce_recipe(

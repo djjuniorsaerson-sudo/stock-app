@@ -15,7 +15,9 @@ export function Recipes() {
   const [stock, setStock] = useState<StockRow[]>([])
   const [loading, setLoading] = useState(true)
   const [open, setOpen] = useState(false)
+  const [editingRecipe, setEditingRecipe] = useState<Recipe | null>(null)
   const [name, setName] = useState('')
+  const [groupName, setGroupName] = useState('')
   const [outputMode, setOutputMode] = useState<'existing' | 'new'>('existing')
   const [outputId, setOutputId] = useState('')
   const [newOutputName, setNewOutputName] = useState('')
@@ -31,6 +33,8 @@ export function Recipes() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
+  const [recipeSearch, setRecipeSearch] = useState('')
+  const [groupFilter, setGroupFilter] = useState('')
 
   const load = () => Promise.all([
     api<Recipe[]>('/recipes'), api<Product[]>('/products'), api<Unit[]>('/units'), api<StockRow[]>('/stock?page_size=200'),
@@ -52,8 +56,21 @@ export function Recipes() {
     || (outputMode === 'existing' && chosenIds.includes(outputId))
 
   function beginRecipe() {
-    setName(''); setOutputMode('existing'); setOutputId(''); setNewOutputName(''); setNewOutputUnitId('')
+    setEditingRecipe(null); setName(''); setGroupName(''); setOutputMode('existing'); setOutputId(''); setNewOutputName(''); setNewOutputUnitId('')
     setOutputQty(''); setNotes(''); setIngredients([newIngredient()]); setError(''); setSuccess(''); setOpen(true)
+  }
+
+  function beginEditRecipe(recipe: Recipe) {
+    setEditingRecipe(recipe)
+    setName(recipe.name)
+    setGroupName(recipe.group_name ?? '')
+    setOutputMode('existing')
+    setOutputId(recipe.output_product_id)
+    setNewOutputName(''); setNewOutputUnitId('')
+    setOutputQty(String(recipe.output_quantity))
+    setNotes(recipe.notes ?? '')
+    setIngredients(recipe.ingredients.map(item => ({ id: idempotencyKey(), productId: item.product_id, quantity: String(item.quantity) })))
+    setError(''); setSuccess(''); setOpen(true)
   }
 
   function changeIngredient(id: string, changes: Partial<IngredientDraft>) {
@@ -64,18 +81,31 @@ export function Recipes() {
     if (formInvalid) return
     setBusy(true); setError('')
     try {
-      await api('/recipes', { method: 'POST', body: JSON.stringify({
+      await api(editingRecipe ? `/recipes/${editingRecipe.id}` : '/recipes', { method: editingRecipe ? 'PUT' : 'POST', body: JSON.stringify({
         name: name.trim(),
+        group_name: groupName.trim() || null,
         output_product_id: outputMode === 'existing' ? outputId : null,
-        new_output_product: outputMode === 'new' ? { name: newOutputName.trim(), base_unit_id: newOutputUnitId } : null,
+        ...(editingRecipe ? {} : { new_output_product: outputMode === 'new' ? { name: newOutputName.trim(), base_unit_id: newOutputUnitId } : null }),
         output_quantity: outputQty,
         notes: notes.trim() || null,
         ingredients: ingredients.map(item => ({ product_id: item.productId, quantity: item.quantity })),
       }) })
-      setOpen(false); setSuccess('Receta creada y conectada con su producto terminado.'); await load()
+      setOpen(false); setSuccess(editingRecipe ? 'Receta actualizada.' : 'Receta creada y conectada con su producto terminado.'); setEditingRecipe(null); await load()
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'No se pudo crear la receta')
     } finally { setBusy(false) }
+  }
+
+  async function removeRecipe(recipe: Recipe) {
+    if (!window.confirm(`¿Eliminar la receta “${recipe.name}”?`)) return
+    setError('')
+    try {
+      await api(`/recipes/${recipe.id}`, { method: 'DELETE' })
+      setSuccess('Receta eliminada.')
+      await load()
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'No se pudo eliminar la receta')
+    }
   }
 
   function beginProduction(recipe: Recipe) {
@@ -105,6 +135,12 @@ export function Recipes() {
   const quantityToProduce = Number(productionQuantity || 0)
   const invalidUsage = producing?.ingredients.some(item => Number(ingredientUsage[item.product_id] || 0) <= 0) ?? true
   const shortages = producing?.ingredients.filter(item => Number(stockById[item.product_id]?.quantity ?? 0) < Number(ingredientUsage[item.product_id] || 0)) ?? []
+  const groups = useMemo(() => Array.from(new Set(recipes.map(recipe => recipe.group_name).filter(Boolean) as string[])).sort((a, b) => a.localeCompare(b)), [recipes])
+  const visibleRecipes = recipes.filter(recipe => {
+    const query = recipeSearch.trim().toLowerCase()
+    return (!groupFilter || recipe.group_name === groupFilter)
+      && (!query || `${recipe.name} ${recipe.group_name ?? ''} ${recipe.output_product_name}`.toLowerCase().includes(query))
+  })
 
   async function produce() {
     if (!producing || quantityToProduce <= 0 || invalidUsage || shortages.length) return
@@ -127,17 +163,18 @@ export function Recipes() {
     {!open && !producing && error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
     <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"><div><p className="text-sm font-medium text-brand-700">Producción por ingredientes</p><h2 className="mt-1 text-2xl font-bold">Recetario</h2><p className="mt-1 text-sm text-slate-500">Definí qué lleva cada comida y producila descontando el stock automáticamente.</p></div>{can('products.edit') && <button className="btn-primary" onClick={beginRecipe}><Plus size={17} />Nueva receta</button>}</div>
 
-    {loading ? <div className="panel p-8 text-center text-sm text-slate-500">Cargando recetas…</div> : recipes.length ? <div className="grid gap-4 lg:grid-cols-2">{recipes.map(recipe => <article key={recipe.id} className="panel overflow-hidden"><div className="flex items-start gap-3 border-b border-slate-200 p-5"><span className="grid h-11 w-11 shrink-0 place-items-center rounded-lg bg-amber-50 text-amber-700"><BookOpen size={22} /></span><div className="min-w-0 flex-1"><h3 className="font-bold">{recipe.name}</h3><p className="mt-1 text-sm text-slate-500">Receta de referencia para {formatQty(recipe.output_quantity)} {recipe.output_unit} de <strong>{recipe.output_product_name}</strong></p></div>{can('shifts.create') && <button className="btn-primary" onClick={() => beginProduction(recipe)}><ChefHat size={16} />Producir</button>}</div><div className="p-5"><p className="text-xs font-bold uppercase tracking-wide text-slate-500">Ingredientes de referencia</p><ul className="mt-3 divide-y divide-slate-100">{recipe.ingredients.map(item => <li key={item.id} className="flex items-center justify-between gap-3 py-2 text-sm"><span>{item.product_name}</span><strong>{formatQty(item.quantity)} {item.unit}</strong></li>)}</ul>{recipe.notes && <p className="mt-4 rounded-lg bg-slate-50 p-3 text-sm text-slate-600">{recipe.notes}</p>}</div></article>)}</div> : <div className="panel p-8 text-center"><BookOpen className="mx-auto text-slate-400" size={34} /><h3 className="mt-3 font-bold">Todavía no hay recetas</h3><p className="mt-1 text-sm text-slate-500">Creá la primera para empezar a producir comidas.</p></div>}
+    {!loading && recipes.length > 0 && <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_220px]"><input className="field bg-white" value={recipeSearch} onChange={event => setRecipeSearch(event.target.value)} placeholder="Buscar receta o producto terminado…"/><select className="field bg-white" value={groupFilter} onChange={event => setGroupFilter(event.target.value)}><option value="">Todos los grupos</option>{groups.map(group => <option key={group} value={group}>{group}</option>)}</select></div>}
+    {loading ? <div className="panel p-8 text-center text-sm text-slate-500">Cargando recetas…</div> : visibleRecipes.length ? <div className="grid gap-4 lg:grid-cols-2">{visibleRecipes.map(recipe => <article key={recipe.id} className="panel overflow-hidden"><div className="flex items-start gap-3 border-b border-slate-200 p-5"><span className="grid h-11 w-11 shrink-0 place-items-center rounded-lg bg-amber-50 text-amber-700"><BookOpen size={22} /></span><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h3 className="font-bold">{recipe.name}</h3>{recipe.group_name && <span className="rounded-full bg-slate-100 px-2 py-1 text-[11px] font-semibold text-slate-600">{recipe.group_name}</span>}</div><p className="mt-1 text-sm text-slate-500">Receta de referencia para {formatQty(recipe.output_quantity)} {recipe.output_unit} de <strong>{recipe.output_product_name}</strong></p></div>{can('shifts.create') && <button className="btn-primary" onClick={() => beginProduction(recipe)}><ChefHat size={16} />Producir</button>}</div><div className="p-5"><p className="text-xs font-bold uppercase tracking-wide text-slate-500">Ingredientes de referencia</p><ul className="mt-3 divide-y divide-slate-100">{recipe.ingredients.map(item => <li key={item.id} className="flex items-center justify-between gap-3 py-2 text-sm"><span>{item.product_name}</span><strong>{formatQty(item.quantity)} {item.unit}</strong></li>)}</ul>{recipe.notes && <p className="mt-4 rounded-lg bg-slate-50 p-3 text-sm text-slate-600">{recipe.notes}</p>}<div className="mt-4 flex justify-end gap-2 border-t border-slate-100 pt-3">{can('products.edit') && <><button type="button" className="btn-secondary" onClick={() => beginEditRecipe(recipe)}>Editar</button><button type="button" className="btn-secondary text-red-700 hover:bg-red-50" onClick={() => removeRecipe(recipe)}><Trash2 size={16}/>Eliminar</button></>}</div></div></article>)}</div> : <div className="panel p-8 text-center"><BookOpen className="mx-auto text-slate-400" size={34} /><h3 className="mt-3 font-bold">{recipes.length ? 'No encontramos recetas' : 'Todavía no hay recetas'}</h3><p className="mt-1 text-sm text-slate-500">{recipes.length ? 'Probá con otro texto o grupo.' : 'Creá la primera para empezar a producir comidas.'}</p></div>}
 
     {open && <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-slate-900/45 p-3"><div role="dialog" aria-modal="true" aria-labelledby="recipe-title" className="panel my-auto w-full max-w-3xl overflow-hidden">
-      <div className="flex items-start justify-between border-b border-slate-200 px-5 py-4"><div><p className="text-sm font-medium text-brand-700">Nueva receta</p><h3 id="recipe-title" className="mt-1 text-xl font-bold">¿Qué comida vas a preparar?</h3></div><button aria-label="Cerrar" className="p-2" onClick={() => setOpen(false)}><X size={20} /></button></div>
+      <div className="flex items-start justify-between border-b border-slate-200 px-5 py-4"><div><p className="text-sm font-medium text-brand-700">{editingRecipe ? 'Editar receta' : 'Nueva receta'}</p><h3 id="recipe-title" className="mt-1 text-xl font-bold">¿Qué comida vas a preparar?</h3></div><button aria-label="Cerrar" className="p-2" onClick={() => setOpen(false)}><X size={20} /></button></div>
       <div className="max-h-[72vh] space-y-5 overflow-y-auto p-5">
-        <div><label className="label" htmlFor="recipe-name">Nombre de la receta</label><input id="recipe-name" className="field" value={name} onChange={event => setName(event.target.value)} placeholder="Ej.: Empanadas de pollo" /></div>
+        <div className="grid gap-3 sm:grid-cols-2"><div><label className="label" htmlFor="recipe-name">Nombre de la receta</label><input id="recipe-name" className="field" value={name} onChange={event => setName(event.target.value)} placeholder="Ej.: Empanadas de pollo" /></div><div><label className="label" htmlFor="recipe-group">Grupo <span className="font-normal text-slate-400">(opcional)</span></label><input id="recipe-group" className="field" value={groupName} onChange={event => setGroupName(event.target.value)} placeholder="Ej.: Empanadas, Carnes, Salsas" /></div></div>
         <section className="rounded-xl border border-slate-200 p-4">
           <h4 className="font-bold">¿Qué producto vas a obtener?</h4><p className="mt-1 text-sm text-slate-500">La cantidad producida se sumará al stock de este producto.</p>
           <div className="mt-3 grid gap-2 sm:grid-cols-2">
             <button type="button" className={`rounded-lg border p-3 text-left ${outputMode === 'existing' ? 'border-brand-500 bg-brand-50 text-brand-900' : 'border-slate-200'}`} onClick={() => setOutputMode('existing')}><strong className="block">Elegir uno existente</strong><span className="text-xs">Si ya creaste Empanadas u otro producto.</span></button>
-            <button type="button" className={`rounded-lg border p-3 text-left ${outputMode === 'new' ? 'border-brand-500 bg-brand-50 text-brand-900' : 'border-slate-200'}`} onClick={() => setOutputMode('new')}><strong className="flex items-center gap-2"><PackagePlus size={17} />Crear producto terminado</strong><span className="text-xs">Se crea junto con la receta.</span></button>
+            <button type="button" disabled={Boolean(editingRecipe)} className={`rounded-lg border p-3 text-left ${outputMode === 'new' ? 'border-brand-500 bg-brand-50 text-brand-900' : 'border-slate-200'} disabled:cursor-not-allowed disabled:opacity-50`} onClick={() => setOutputMode('new')}><strong className="flex items-center gap-2"><PackagePlus size={17} />Crear producto terminado</strong><span className="text-xs">Se crea junto con la receta.</span></button>
           </div>
           {outputMode === 'existing' ? <div className="mt-4"><label className="label" htmlFor="recipe-output">Producto terminado</label><select id="recipe-output" className="field" value={outputId} onChange={event => setOutputId(event.target.value)}><option value="">Elegir producto terminado</option>{products.map(product => <option key={product.id} value={product.id}>{product.name}</option>)}</select></div> : <div className="mt-4 grid gap-3 sm:grid-cols-2"><div><label className="label" htmlFor="new-output-name">Nombre del producto terminado</label><input id="new-output-name" className="field" value={newOutputName} onChange={event => setNewOutputName(event.target.value)} placeholder="Ej.: Empanadas de pollo" /></div><div><label className="label" htmlFor="new-output-unit">¿Cómo se cuenta?</label><select id="new-output-unit" className="field" value={newOutputUnitId} onChange={event => setNewOutputUnitId(event.target.value)}><option value="">Elegir unidad</option>{units.filter(unit => unit.active).map(unit => <option key={unit.id} value={unit.id}>{unit.name} ({unit.abbreviation})</option>)}</select></div><p className="sm:col-span-2 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">Este producto se obtiene en producción: no aparecerá como mercadería recibida.</p></div>}
           <div className="mt-4"><label className="label" htmlFor="recipe-output-qty">¿Para cuántas unidades es esta receta?</label><div className="flex max-w-sm items-center gap-2"><input id="recipe-output-qty" className="field" type="number" min="0.000001" step="any" value={outputQty} onChange={event => setOutputQty(event.target.value)} placeholder="Ej.: 300" /><strong className="text-sm text-slate-500">{outputUnit}</strong></div><p className="mt-1 text-xs text-slate-500">Después podrás producir 100, 300 o la cantidad que necesites.</p></div>
@@ -146,7 +183,7 @@ export function Recipes() {
         <div><label className="label" htmlFor="recipe-notes">Instrucciones u observación <span className="font-normal text-slate-400">(opcional)</span></label><textarea id="recipe-notes" className="field min-h-20 py-2" value={notes} onChange={event => setNotes(event.target.value)} placeholder="Ej.: mezclar el picadillo con los condimentos…" /></div>
         {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
       </div>
-      <div className="flex justify-end gap-2 border-t border-slate-200 bg-slate-50 p-4"><button className="btn-secondary" onClick={() => setOpen(false)}>Cancelar</button><button className="btn-primary" disabled={formInvalid || busy} onClick={saveRecipe}>{busy ? 'Guardando…' : 'Crear receta'}</button></div>
+      <div className="flex justify-end gap-2 border-t border-slate-200 bg-slate-50 p-4"><button className="btn-secondary" onClick={() => setOpen(false)}>Cancelar</button><button className="btn-primary" disabled={formInvalid || busy} onClick={saveRecipe}>{busy ? 'Guardando…' : editingRecipe ? 'Guardar cambios' : 'Crear receta'}</button></div>
     </div></div>}
 
     {producing && <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-slate-900/45 p-3"><div role="dialog" aria-modal="true" aria-labelledby="produce-title" className="panel my-auto w-full max-w-2xl overflow-hidden">

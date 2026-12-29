@@ -224,6 +224,7 @@ class RecipeOutputProductCreate(BaseModel):
 
 class RecipeCreate(BaseModel):
     name: str = Field(min_length=2, max_length=160)
+    group_name: str | None = Field(default=None, max_length=100)
     output_product_id: uuid.UUID | None = None
     new_output_product: RecipeOutputProductCreate | None = None
     output_quantity: Decimal = Field(gt=0)
@@ -247,6 +248,7 @@ class RecipeCreate(BaseModel):
 
 class RecipeUpdate(BaseModel):
     name: str = Field(min_length=2, max_length=160)
+    group_name: str | None = Field(default=None, max_length=100)
     output_product_id: uuid.UUID
     output_quantity: Decimal = Field(gt=0)
     notes: str | None = Field(default=None, max_length=2000)
@@ -273,6 +275,7 @@ class RecipeIngredientOut(ORMModel):
 class RecipeOut(ORMModel):
     id: uuid.UUID
     name: str
+    group_name: str | None
     output_product_id: uuid.UUID
     output_product_name: str
     output_quantity: Decimal

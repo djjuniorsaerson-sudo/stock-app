@@ -1,6 +1,6 @@
 import uuid
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, status
 
 from app.api.deps import Db, require
 from app.schemas import (
@@ -10,7 +10,7 @@ from app.schemas import (
     RecipeProductionOut,
     RecipeUpdate,
 )
-from app.services.recipes import create_recipe, list_recipes, produce_recipe, update_recipe
+from app.services.recipes import create_recipe, delete_recipe, list_recipes, produce_recipe, update_recipe
 
 
 router = APIRouter(prefix="/recipes", tags=["Recetario"])
@@ -34,6 +34,15 @@ def edit_recipe(
     user=Depends(require("products.edit")),
 ):
     return update_recipe(db, user=user, recipe_id=recipe_id, payload=payload)
+
+
+@router.delete("/{recipe_id}", status_code=status.HTTP_204_NO_CONTENT)
+def remove_recipe(
+    recipe_id: uuid.UUID,
+    db: Db,
+    user=Depends(require("products.edit")),
+):
+    delete_recipe(db, user=user, recipe_id=recipe_id)
 
 
 @router.post("/{recipe_id}/produce", response_model=RecipeProductionOut, status_code=201)
