@@ -555,7 +555,7 @@ export function Shifts() {
             <div className="h-1 bg-slate-100"><div className="h-full bg-emerald-600 transition-all" style={{ width: `${closeStep * 50}%` }}/></div>
             <div className="max-h-[72vh] space-y-4 overflow-y-auto px-5 py-5 sm:px-6">
               {closeStep === 1 ? <>
-              <div className="flex gap-3 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-950"><Info className="mt-0.5 shrink-0" size={17}/><p>{closingItems.some((item) => item.output_name) ? <><strong>En una transformación se descuenta la materia prima utilizada y se agrega el producto obtenido.</strong> Indicá únicamente cuánto quedó sin transformar.</> : <><strong>Primero anotá lo vendido y después pesá o contá lo que quedó.</strong> La app comparará ambas cantidades automáticamente.</>}</p></div>
+              <div className="flex gap-3 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-950"><Info className="mt-0.5 shrink-0" size={17}/><p>{closingItems.some((item) => item.output_name) ? <><strong>Completá las cantidades del proceso:</strong> cuánto quedó sin usar del producto original, cuánto producto preparado obtuviste y qué parte del sobrante se reutiliza o se descarta.</> : <><strong>Primero anotá lo vendido y después pesá o contá lo que quedó.</strong> La app comparará ambas cantidades automáticamente.</>}</p></div>
               {closingItems.map((item) => {
                 const line = closeLines.find((draft) => draft.shiftItemId === item.id)!
                 const remaining = Number(line?.remaining || 0)
@@ -596,17 +596,17 @@ export function Shifts() {
                         <div className="mt-4 grid gap-2 rounded-lg bg-white p-3 text-sm sm:grid-cols-2"><div><p className="text-xs text-slate-500">Total vendido</p><p className="font-bold text-violet-800">{formatAmount(soldTotal, item.unit)}</p></div><div><p className="text-xs text-slate-500">Deberían quedar</p><p className="font-bold">{formatAmount(expectedRemaining, item.unit)}</p></div></div>
                       </div>}
                       <div className={item.output_name ? 'rounded-xl border border-amber-200 bg-amber-50 p-4 lg:col-span-3' : ''}>
-                        <label className="label" htmlFor={`remaining-${item.id}`}>{item.output_name ? '¿Cuánto quedó sin transformar?' : '¿Cuánto quedó al final?'}</label>
+                        <label className="label" htmlFor={`remaining-${item.id}`}>{item.output_name ? `¿Cuánto ${item.product_name} quedó sin usar?` : '¿Cuánto quedó al final?'}</label>
                         <input id={`remaining-${item.id}`} className="field text-lg font-bold" type="number" min="0" max={item.dispatched_quantity} step="any" value={line?.remaining ?? ''} onChange={(event) => updateCloseLine(item.id, { remaining: event.target.value })} placeholder="0" />
-                        <p className="mt-1 text-xs text-slate-600">{item.output_name ? `Dejá 0 si usaste todo. Anotá solamente ${item.product_name} que quedó sin usar; nunca cargues acá el producto cocido.` : 'Contá todo lo que sobró.'}{!returnsToStock && ' Este producto no puede volver al depósito.'}</p>
+                        <p className="mt-1 text-xs text-slate-600">{item.output_name ? `Dejá 0 si usaste todo. Acá va solamente ${item.product_name} original; el producto preparado se carga abajo.` : 'Contá todo lo que sobró.'}{!returnsToStock && ' Este producto no puede volver al depósito.'}</p>
                       </div>
                       {reusableProduct && <div>
-                        <label className="label" htmlFor={`reusable-${item.id}`}>¿Cuánto va a reutilización?</label>
+                        <label className="label" htmlFor={`reusable-${item.id}`}>¿Cuánto de lo que quedó se reutiliza?</label>
                         <input id={`reusable-${item.id}`} className="field text-lg font-bold" type="number" min="0" max={Math.max(remaining - loss, 0)} step="any" value={line?.reusable ?? '0'} onChange={(event) => updateCloseLine(item.id, { reusable: event.target.value })} />
                         <p className="mt-1 text-xs text-slate-500">Ejemplo: pollo seco para picadillo.</p>
                       </div>}
                       <div>
-                        <label className="label" htmlFor={`loss-${item.id}`}>¿Cuánto tuviste que tirar?</label>
+                        <label className="label" htmlFor={`loss-${item.id}`}>¿Cuánto de lo que quedó se descarta?</label>
                         <input id={`loss-${item.id}`} className="field text-lg font-bold" type="number" min="0" max={Math.max(remaining - reusableQuantity, 0)} step="any" value={line?.loss ?? '0'} onChange={(event) => updateCloseLine(item.id, { loss: event.target.value })} />
                         <p className="mt-1 text-xs text-slate-500">Sólo lo que no se puede aprovechar.</p>
                       </div>

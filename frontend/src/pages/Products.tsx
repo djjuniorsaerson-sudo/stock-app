@@ -20,6 +20,7 @@ type TransformationDraft = {
   name: string
   outputName: string
   outputUnitId: string
+  expectedOutputQuantity: string
   requiresActualQuantity: boolean
   outputSalesForms: OutputSaleDraft[]
 }
@@ -46,6 +47,7 @@ const newTransformation = (): TransformationDraft => ({
   name: '',
   outputName: '',
   outputUnitId: '',
+  expectedOutputQuantity: '',
   requiresActualQuantity: true,
   outputSalesForms: [],
 })
@@ -319,6 +321,7 @@ export function Products() {
             name: draft.name.trim(),
             output_name: draft.outputName.trim(),
             output_unit_id: draft.outputUnitId,
+            expected_output_quantity: draft.expectedOutputQuantity || null,
             requires_actual_quantity: draft.requiresActualQuantity,
             output_sales_forms: draft.outputSalesForms.map((form) => ({
               name: form.name.trim(),
@@ -540,7 +543,8 @@ export function Products() {
                           <div><label className="label" htmlFor={`transformation-name-${draft.id}`}>¿Qué preparación hacés?</label><input id={`transformation-name-${draft.id}`} className="field bg-white" value={draft.name} onChange={(event) => updateTransformation(draft.id, { name: event.target.value })} placeholder="Ej.: Hervir y desgrasar"/></div>
                           <div><label className="label" htmlFor={`transformation-output-${draft.id}`}>¿Qué obtenés?</label><input id={`transformation-output-${draft.id}`} className="field bg-white" value={draft.outputName} onChange={(event) => updateTransformation(draft.id, { outputName: event.target.value })} placeholder="Ej.: Matambre cocido"/></div>
                           <div><label className="label" htmlFor={`transformation-unit-${draft.id}`}>¿Cómo vas a contar lo obtenido?</label><select id={`transformation-unit-${draft.id}`} className="field bg-white" value={draft.outputUnitId} onChange={(event) => updateTransformation(draft.id, { outputUnitId: event.target.value })}><option value="">Elegir unidad</option>{units.filter((unit) => unit.active).map((unit) => <option key={unit.id} value={unit.id}>{unit.name} ({unit.abbreviation})</option>)}</select></div>
-                          <div className="flex items-end"><p className="rounded-lg border border-blue-200 bg-white p-3 text-sm text-blue-900"><strong>La cantidad se carga al iniciar la producción.</strong> Al cerrarla vas a indicar cuánto obtuviste realmente.</p></div>
+                          <div><label className="label" htmlFor={`transformation-expected-${draft.id}`}>¿Cuánto suele salir? <span className="font-normal text-slate-400">(opcional)</span></label><input id={`transformation-expected-${draft.id}`} className="field bg-white" type="number" min="0.000001" step="any" value={draft.expectedOutputQuantity} onChange={(event) => updateTransformation(draft.id, { expectedOutputQuantity: event.target.value })} placeholder="Ej.: 23"/><p className="mt-1 text-xs text-slate-500">Es solo una referencia. Al cerrar cargarás el resultado real.</p></div>
+                          <div className="sm:col-span-2"><p className="rounded-lg border border-blue-200 bg-white p-3 text-sm text-blue-900"><strong>Al cerrar la producción vas a cargar:</strong> cuánto quedó sin usar del producto original, cuánto obtuviste preparado y qué parte se reutilizó o se descartó.</p></div>
                         </div>
                         {transformations.length > 1 && <button type="button" className="mt-3 text-xs font-bold text-red-700" onClick={() => setTransformations((items) => items.filter((item) => item.id !== draft.id))}>Quitar transformación {index + 1}</button>}
                       </div>
