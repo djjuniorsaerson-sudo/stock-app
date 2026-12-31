@@ -35,6 +35,21 @@ class NamedCreate(BaseModel):
     description: str | None = Field(default=None, max_length=500)
 
 
+class LocationCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+
+
+class LocationUpdate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    active: bool
+
+
+class LocationOut(ORMModel):
+    id: uuid.UUID
+    name: str
+    active: bool
+
+
 class CategoryOut(ORMModel):
     id: uuid.UUID
     name: str
@@ -385,6 +400,7 @@ class MovementOut(ORMModel):
     status: str
     has_photo: bool = False
     shift_id: uuid.UUID | None = None
+    location_id: uuid.UUID | None = None
 
 
 class WeeklyControlItem(BaseModel):
@@ -558,6 +574,7 @@ class ShiftOut(ORMModel):
     close_observation: str | None
     source: str
     external_reference: str | None
+    location_id: uuid.UUID | None
     items: list[ShiftItemOut]
 
 

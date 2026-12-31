@@ -8,8 +8,8 @@ from fastapi.responses import FileResponse, StreamingResponse
 from openpyxl import Workbook
 from sqlalchemy import func, or_, select
 
-from app.api.deps import CurrentUser, Db, permissions_for, require
-from app.models import Category, MovementType, Product, StockBalance, StockMovement
+from app.api.deps import CurrentLocation, CurrentUser, Db, permissions_for, require
+from app.models import Category, LocationStockBalance, MovementType, Product, StockBalance, StockMovement
 from app.schemas import (
     CountCreate,
     CountOut,
@@ -28,29 +28,30 @@ router = APIRouter(tags=["Inventario"])
 
 
 @router.post("/entries", response_model=MovementOut, status_code=201)
-def entry(payload: MovementCreate, db: Db, user=Depends(require("entries.create"))):
-    return create_movement(db, user=user, kind=MovementType.ENTRY, payload=payload)
+def entry(payload: MovementCreate, db: Db, location: CurrentLocation, user=Depends(require("entries.create"))):
+    return create_movement(db, user=user, kind=MovementType.ENTRY, payload=payload, location_id=location.id)
 
 
 @router.post("/losses", response_model=MovementOut, status_code=201)
-def loss(payload: MovementCreate, db: Db, user=Depends(require("losses.create"))):
+def loss(payload: MovementCreate, db: Db, location: CurrentLocation, user=Depends(require("losses.create"))):
     reason = active_loss_reason(db, user.business_id, payload.reason)
     payload.reason = reason.name
-    return create_movement(db, user=user, kind=MovementType.LOSS, payload=payload)
+    return create_movement(db, user=user, kind=MovementType.LOSS, payload=payload, location_id=location.id)
 
 
 @router.post("/weekly-controls", response_model=list[MovementOut], status_code=201)
 def weekly_control(
     payload: WeeklyControlCreate,
     db: Db,
+    location: CurrentLocation,
     user=Depends(require("shifts.close")),
 ):
-    return create_weekly_control(db, user=user, payload=payload)
+    return create_weekly_control(db, user=user, payload=payload, location_id=location.id)
 
 
 @router.post("/counts", response_model=CountOut, status_code=201)
-def count(payload: CountCreate, db: Db, user=Depends(require("counts.create"))):
-    result = create_count(db, user=user, payload=payload)
+def count(payload: CountCreate, db: Db, location: CurrentLocation, user=Depends(require("counts.create"))):
+    result = create_count(db, user=user, payload=payload, location_id=location.id)
     return {
         "id": result.id,
         "expected_quantity": result.expected_quantity,
@@ -63,6 +64,7 @@ def count(payload: CountCreate, db: Db, user=Depends(require("counts.create"))):
 @router.get("/stock", response_model=list[StockRow])
 def stock(
     db: Db,
+    location: CurrentLocation,
     user=Depends(require("stock.view")),
     search: str | None = None,
     category_id: uuid.UUID | None = None,
@@ -72,12 +74,13 @@ def stock(
 ):
     last_move = (
         select(StockMovement.product_id, func.max(StockMovement.occurred_at).label("last_at"))
+        .where(StockMovement.location_id == location.id)
         .group_by(StockMovement.product_id)
         .subquery()
     )
     query = (
-        select(Product, StockBalance.quantity, Category.name, last_move.c.last_at)
-        .outerjoin(StockBalance, StockBalance.product_id == Product.id)
+        select(Product, LocationStockBalance.quantity, Category.name, last_move.c.last_at)
+        .outerjoin(LocationStockBalance, (LocationStockBalance.product_id == Product.id) & (LocationStockBalance.location_id == location.id))
         .outerjoin(Category, Category.id == Product.category_id)
         .outerjoin(last_move, last_move.c.product_id == Product.id)
         .where(
@@ -122,8 +125,10 @@ def stock(
     return rows
 
 
-def movement_query(user, *, product_id=None, movement_type=None, date_from=None, date_to=None):
+def movement_query(user, *, location_id=None, product_id=None, movement_type=None, date_from=None, date_to=None):
     query = select(StockMovement).where(StockMovement.business_id == user.business_id)
+    if location_id:
+        query = query.where(StockMovement.location_id == location_id)
     if product_id:
         query = query.where(StockMovement.product_id == product_id)
     if movement_type:
@@ -138,6 +143,7 @@ def movement_query(user, *, product_id=None, movement_type=None, date_from=None,
 @router.get("/movements", response_model=list[MovementOut])
 def movements(
     db: Db,
+    location: CurrentLocation,
     user=Depends(require("movements.view")),
     product_id: uuid.UUID | None = None,
     movement_type: MovementType | None = None,
@@ -148,7 +154,7 @@ def movements(
 ):
     query = movement_query(
         user,
-        product_id=product_id,
+        location_id=location.id, product_id=product_id,
         movement_type=movement_type,
         date_from=date_from,
         date_to=date_to,
@@ -161,15 +167,17 @@ def reversal(
     movement_id: uuid.UUID,
     payload: ReversalCreate,
     db: Db,
+    location: CurrentLocation,
     user=Depends(require("reversals.create")),
 ):
-    return reverse_movement(db, user=user, movement_id=movement_id, **payload.model_dump())
+    return reverse_movement(db, user=user, movement_id=movement_id, location_id=location.id, **payload.model_dump())
 
 
 @router.post("/movements/{movement_id}/photo", status_code=201)
 async def attach_movement_photo(
     movement_id: uuid.UUID,
     db: Db,
+    location: CurrentLocation,
     user: CurrentUser,
     photo: UploadFile = File(...),
 ):
@@ -177,6 +185,7 @@ async def attach_movement_photo(
         select(StockMovement).where(
             StockMovement.id == movement_id,
             StockMovement.business_id == user.business_id,
+            StockMovement.location_id == location.id,
         )
     )
     if not movement:
@@ -214,12 +223,14 @@ async def attach_movement_photo(
 def movement_photo(
     movement_id: uuid.UUID,
     db: Db,
+    location: CurrentLocation,
     user=Depends(require("movements.view")),
 ):
     movement = db.scalar(
         select(StockMovement).where(
             StockMovement.id == movement_id,
             StockMovement.business_id == user.business_id,
+            StockMovement.location_id == location.id,
         )
     )
     if not movement or not movement.photo_storage_key:
@@ -235,12 +246,12 @@ def movement_photo(
     )
 
 
-def _export_rows(db, user):
-    return db.scalars(movement_query(user)).all()
+def _export_rows(db, user, location):
+    return db.scalars(movement_query(user, location_id=location.id)).all()
 
 
 @router.get("/exports/movements.csv")
-def export_csv(db: Db, user=Depends(require("stock.export"))):
+def export_csv(db: Db, location: CurrentLocation, user=Depends(require("stock.export"))):
     output = io.StringIO()
     writer = csv.writer(output)
     writer.writerow(
@@ -260,7 +271,7 @@ def export_csv(db: Db, user=Depends(require("stock.export"))):
             "referencia",
         ]
     )
-    for m in _export_rows(db, user):
+    for m in _export_rows(db, user, location):
         writer.writerow(
             [
                 m.occurred_at.isoformat(),
@@ -289,7 +300,7 @@ def export_csv(db: Db, user=Depends(require("stock.export"))):
 
 
 @router.get("/exports/movements.xlsx")
-def export_xlsx(db: Db, user=Depends(require("stock.export"))):
+def export_xlsx(db: Db, location: CurrentLocation, user=Depends(require("stock.export"))):
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = "Movimientos"
@@ -310,7 +321,7 @@ def export_xlsx(db: Db, user=Depends(require("stock.export"))):
             "Referencia",
         ]
     )
-    for m in _export_rows(db, user):
+    for m in _export_rows(db, user, location):
         sheet.append(
             [
                 m.occurred_at.replace(tzinfo=None),

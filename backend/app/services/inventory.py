@@ -13,6 +13,8 @@ from app.models import (
     PhysicalCount,
     Product,
     ProductPresentation,
+    LocationStockBalance,
+    StorageLocation,
     StockBalance,
     StockMovement,
     User,
@@ -77,23 +79,28 @@ def _quantity(
     )
 
 
-def _locked_balance(db: Session, product: Product) -> StockBalance:
-    balance = db.scalar(
-        select(StockBalance).where(StockBalance.product_id == product.id).with_for_update()
-    )
+def _locked_balance(db: Session, product: Product, location_id: uuid.UUID | None = None):
+    model = LocationStockBalance if location_id else StockBalance
+    filters = [model.product_id == product.id]
+    if location_id:
+        filters.append(model.location_id == location_id)
+    balance = db.scalar(select(model).where(*filters).with_for_update())
     if balance:
         return balance
-    db.add(
-        StockBalance(product_id=product.id, business_id=product.business_id, quantity=Decimal("0"))
-    )
+    if location_id:
+        legacy = db.scalar(select(StockBalance).where(StockBalance.product_id == product.id))
+        location = db.get(StorageLocation, location_id)
+        initial_quantity = Decimal(legacy.quantity) if legacy and location and location.name == "Depósito principal" else Decimal("0")
+        balance = LocationStockBalance(location_id=location_id, product_id=product.id, business_id=product.business_id, quantity=initial_quantity)
+    else:
+        balance = StockBalance(product_id=product.id, business_id=product.business_id, quantity=Decimal("0"))
+    db.add(balance)
     db.flush()
-    return db.scalar(
-        select(StockBalance).where(StockBalance.product_id == product.id).with_for_update()
-    )
+    return db.scalar(select(model).where(*filters).with_for_update())
 
 
 def create_movement(
-    db: Session, *, user: User, kind: MovementType, payload: MovementCreate
+    db: Session, *, user: User, kind: MovementType, payload: MovementCreate, location_id: uuid.UUID | None = None
 ) -> StockMovement:
     existing = db.scalar(
         select(StockMovement).where(
@@ -120,7 +127,7 @@ def create_movement(
         payload,
         usage="entry" if kind == MovementType.ENTRY else "consumption",
     )
-    balance = _locked_balance(db, product)
+    balance = _locked_balance(db, product, location_id)
     before = Decimal(balance.quantity)
     signed = -snapshot.base if kind == MovementType.LOSS else snapshot.base
     after = before + signed
@@ -128,6 +135,7 @@ def create_movement(
         raise HTTPException(status.HTTP_409_CONFLICT, "La operación dejaría stock negativo")
     movement = StockMovement(
         business_id=user.business_id,
+        location_id=location_id,
         product_id=product.id,
         movement_type=kind,
         original_quantity=snapshot.original,
@@ -174,7 +182,7 @@ def create_movement(
 
 
 def create_weekly_control(
-    db: Session, *, user: User, payload: WeeklyControlCreate
+    db: Session, *, user: User, payload: WeeklyControlCreate, location_id: uuid.UUID | None = None
 ) -> list[StockMovement]:
     keys = [
         f"{payload.idempotency_key}:{item.product_id}:{kind}"
@@ -213,7 +221,7 @@ def create_weekly_control(
         if item.loss_quantity:
             loss_reason = active_loss_reason(db, user.business_id, item.loss_reason).name
 
-        balance = _locked_balance(db, product)
+        balance = _locked_balance(db, product, location_id)
         before = Decimal(balance.quantity)
         total = Decimal(item.used_quantity) + Decimal(item.loss_quantity)
         if total > before:
@@ -236,6 +244,7 @@ def create_weekly_control(
             movement_after = movement_before - quantity
             movement = StockMovement(
                 business_id=user.business_id,
+                location_id=location_id,
                 product_id=product.id,
                 movement_type=kind,
                 original_quantity=quantity,
@@ -270,9 +279,9 @@ def create_weekly_control(
     return movements
 
 
-def create_count(db: Session, *, user: User, payload: CountCreate) -> PhysicalCount:
+def create_count(db: Session, *, user: User, payload: CountCreate, location_id: uuid.UUID | None = None) -> PhysicalCount:
     product = _product(db, user.business_id, payload.product_id)
-    balance = _locked_balance(db, product)
+    balance = _locked_balance(db, product, location_id)
     expected = Decimal(balance.quantity)
     counted = Decimal(payload.counted_quantity)
     difference = counted - expected
@@ -292,6 +301,7 @@ def create_count(db: Session, *, user: User, payload: CountCreate) -> PhysicalCo
         )
     count = PhysicalCount(
         business_id=user.business_id,
+        location_id=location_id,
         product_id=product.id,
         expected_quantity=expected,
         counted_quantity=counted,
@@ -304,6 +314,7 @@ def create_count(db: Session, *, user: User, payload: CountCreate) -> PhysicalCo
     if difference:
         movement = StockMovement(
             business_id=user.business_id,
+            location_id=location_id,
             product_id=product.id,
             movement_type=MovementType.ADJUSTMENT,
             original_quantity=abs(difference),
@@ -343,6 +354,7 @@ def reverse_movement(
     reason: str,
     observation: str | None,
     idempotency_key: str,
+    location_id: uuid.UUID | None = None,
 ) -> StockMovement:
     duplicate = db.scalar(
         select(StockMovement).where(
@@ -375,7 +387,7 @@ def reverse_movement(
     if already:
         raise HTTPException(status.HTTP_409_CONFLICT, "El movimiento ya fue revertido")
     product = _product(db, user.business_id, original.product_id)
-    balance = _locked_balance(db, product)
+    balance = _locked_balance(db, product, location_id)
     before = Decimal(balance.quantity)
     delta = -Decimal(original.base_quantity)
     after = before + delta
@@ -383,6 +395,7 @@ def reverse_movement(
         raise HTTPException(status.HTTP_409_CONFLICT, "La reversión dejaría stock negativo")
     reversal = StockMovement(
         business_id=user.business_id,
+        location_id=location_id,
         product_id=original.product_id,
         movement_type=MovementType.REVERSAL,
         original_quantity=abs(original.original_quantity),

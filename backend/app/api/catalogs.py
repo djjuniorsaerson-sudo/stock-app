@@ -12,6 +12,8 @@ from app.models import (
     Product,
     ProductPresentation,
     ProductTransformation,
+    InventoryShift,
+    StorageLocation,
 )
 from app.schemas import (
     CategoryOut,
@@ -31,10 +33,44 @@ from app.schemas import (
     UnitCreate,
     UnitOut,
     UnitUpdate,
+    LocationCreate,
+    LocationOut,
+    LocationUpdate,
 )
 from app.services.audit import audit
 
 router = APIRouter(tags=["Catálogos"])
+
+
+@router.get("/locations", response_model=list[LocationOut])
+def locations(db: Db, user: CurrentUser, include_inactive: bool = False):
+    query = select(StorageLocation).where(StorageLocation.business_id == user.business_id)
+    if not include_inactive:
+        query = query.where(StorageLocation.active.is_(True))
+    return db.scalars(query.order_by(StorageLocation.created_at)).all()
+
+
+@router.post("/locations", response_model=LocationOut, status_code=201)
+def create_location(payload: LocationCreate, db: Db, user=Depends(require("units.manage"))):
+    item = StorageLocation(business_id=user.business_id, name=payload.name.strip())
+    db.add(item)
+    audit(db, business_id=user.business_id, user_id=user.id, action="location.created", entity_type="storage_location", entity_id=str(item.id))
+    _commit_unique(db, "Ya existe una ubicación con ese nombre")
+    return item
+
+
+@router.put("/locations/{location_id}", response_model=LocationOut)
+def update_location(location_id: uuid.UUID, payload: LocationUpdate, db: Db, user=Depends(require("units.manage"))):
+    item = db.scalar(select(StorageLocation).where(StorageLocation.id == location_id, StorageLocation.business_id == user.business_id))
+    if not item:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Ubicación inexistente")
+    if not payload.active and db.scalar(select(func.count(InventoryShift.id)).where(InventoryShift.location_id == item.id, InventoryShift.status == "OPEN")):
+        raise HTTPException(status.HTTP_409_CONFLICT, "No se puede desactivar una ubicación con un turno abierto")
+    item.name = payload.name.strip()
+    item.active = payload.active
+    audit(db, business_id=user.business_id, user_id=user.id, action="location.updated", entity_type="storage_location", entity_id=str(item.id), details={"active": item.active})
+    _commit_unique(db, "Ya existe una ubicación con ese nombre")
+    return item
 
 
 def _get_or_create_output_product(db: Db, *, user, source: Product, name: str, unit_id: uuid.UUID) -> Product:

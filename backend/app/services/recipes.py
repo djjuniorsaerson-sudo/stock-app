@@ -228,6 +228,7 @@ def produce_recipe(
     user: User,
     recipe_id: uuid.UUID,
     payload: RecipeProduceCreate,
+    location_id: uuid.UUID | None = None,
 ) -> RecipeProduction:
     existing = db.scalar(
         select(RecipeProduction).where(
@@ -250,7 +251,7 @@ def produce_recipe(
     products = {recipe.output_product.id: recipe.output_product}
     products.update({item.product.id: item.product for item in recipe.ingredients})
     balances = {
-        product_id: _locked_balance(db, products[product_id])
+        product_id: _locked_balance(db, products[product_id], location_id)
         for product_id in sorted(products, key=str)
     }
     estimated_requirements = {
@@ -284,6 +285,7 @@ def produce_recipe(
     occurred_at = datetime.now(UTC)
     production = RecipeProduction(
         business_id=user.business_id,
+        location_id=location_id,
         recipe_id=recipe.id,
         recipe_name=recipe.name,
         output_product_id=recipe.output_product_id,
@@ -305,6 +307,7 @@ def produce_recipe(
         db.add(
             StockMovement(
                 business_id=user.business_id,
+                location_id=location_id,
                 product_id=item.product_id,
                 movement_type=MovementType.RECIPE_CONSUMPTION,
                 original_quantity=required,
@@ -331,6 +334,7 @@ def produce_recipe(
     db.add(
         StockMovement(
             business_id=user.business_id,
+            location_id=location_id,
             product_id=recipe.output_product_id,
             movement_type=MovementType.RECIPE_PRODUCTION,
             original_quantity=production.output_quantity,

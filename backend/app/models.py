@@ -56,6 +56,16 @@ class Business(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
 
 
+class StorageLocation(Base):
+    __tablename__ = "storage_locations"
+    __table_args__ = (UniqueConstraint("business_id", "name"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    business_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("businesses.id"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+
+
 class Role(Base):
     __tablename__ = "roles"
     __table_args__ = (UniqueConstraint("business_id", "name"),)
@@ -295,6 +305,7 @@ class RecipeProduction(Base):
     __table_args__ = (UniqueConstraint("business_id", "idempotency_key"),)
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     business_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("businesses.id"), index=True)
+    location_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("storage_locations.id"), index=True)
     recipe_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("recipes.id"), index=True)
     recipe_name: Mapped[str] = mapped_column(String(160))
     output_product_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("products.id"))
@@ -317,6 +328,18 @@ class StockBalance(Base):
     product: Mapped[Product] = relationship(foreign_keys=[product_id])
 
 
+class LocationStockBalance(Base):
+    __tablename__ = "location_stock_balances"
+    __table_args__ = (UniqueConstraint("location_id", "product_id"),)
+    location_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("storage_locations.id"), primary_key=True)
+    product_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("products.id"), primary_key=True)
+    business_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("businesses.id"), index=True)
+    quantity: Mapped[Decimal] = mapped_column(Numeric(20, 6), default=Decimal("0"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
+    product: Mapped[Product] = relationship(foreign_keys=[product_id])
+    location: Mapped[StorageLocation] = relationship()
+
+
 class LossReason(Base):
     __tablename__ = "loss_reasons"
     __table_args__ = (UniqueConstraint("business_id", "name"),)
@@ -334,6 +357,7 @@ class StockMovement(Base):
     )
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     business_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("businesses.id"))
+    location_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("storage_locations.id"), index=True)
     product_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("products.id"), index=True)
     movement_type: Mapped[MovementType] = mapped_column(Enum(MovementType), index=True)
     original_quantity: Mapped[Decimal] = mapped_column(Numeric(20, 6))
@@ -362,6 +386,7 @@ class StockMovement(Base):
     product: Mapped[Product] = relationship(foreign_keys=[product_id])
     user: Mapped[User] = relationship()
     presentation: Mapped[ProductPresentation | None] = relationship()
+    location: Mapped[StorageLocation | None] = relationship()
 
     @property
     def has_photo(self) -> bool:
@@ -376,6 +401,7 @@ class InventoryShift(Base):
     )
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     business_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("businesses.id"), index=True)
+    location_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("storage_locations.id"), index=True)
     name: Mapped[str] = mapped_column(String(100))
     business_date: Mapped[date] = mapped_column()
     status: Mapped[ShiftStatus] = mapped_column(Enum(ShiftStatus), default=ShiftStatus.OPEN)
@@ -392,6 +418,7 @@ class InventoryShift(Base):
     items: Mapped[list["InventoryShiftItem"]] = relationship(
         back_populates="shift", cascade="all, delete-orphan", order_by="InventoryShiftItem.created_at"
     )
+    location: Mapped[StorageLocation | None] = relationship()
 
 
 class InventoryShiftItem(Base):
@@ -453,6 +480,7 @@ class PhysicalCount(Base):
     __tablename__ = "physical_counts"
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     business_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("businesses.id"))
+    location_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("storage_locations.id"), index=True)
     product_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("products.id"), index=True)
     expected_quantity: Mapped[Decimal] = mapped_column(Numeric(20, 6))
     counted_quantity: Mapped[Decimal] = mapped_column(Numeric(20, 6))

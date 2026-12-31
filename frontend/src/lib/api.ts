@@ -7,6 +7,8 @@ function cookie(name:string) {
 export async function api<T>(path:string, options:RequestInit = {}):Promise<T> {
   const method = options.method ?? 'GET'
   const headers = new Headers(options.headers)
+  const locationId = localStorage.getItem('stockapp-location-id')
+  if (locationId) headers.set('X-Location-ID', locationId)
   if (options.body && !(options.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json')
   }

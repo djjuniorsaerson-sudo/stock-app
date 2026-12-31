@@ -27,30 +27,27 @@ def _movement_key(operation_key: str, action: str, item_id: uuid.UUID) -> str:
     return str(uuid.uuid5(uuid.NAMESPACE_URL, f"stockapp:{operation_key}:{action}:{item_id}"))
 
 
-def _shift_query(user: User):
-    return (
-        select(InventoryShift)
-        .options(
-            selectinload(InventoryShift.items)
-            .selectinload(InventoryShiftItem.product)
-            .selectinload(Product.base_unit),
-            selectinload(InventoryShift.items).selectinload(InventoryShiftItem.presentation),
-        )
-        .where(InventoryShift.business_id == user.business_id)
-    )
+def _shift_query(user: User, location_id: uuid.UUID | None = None):
+    query = select(InventoryShift).options(
+        selectinload(InventoryShift.items).selectinload(InventoryShiftItem.product).selectinload(Product.base_unit),
+        selectinload(InventoryShift.items).selectinload(InventoryShiftItem.presentation),
+    ).where(InventoryShift.business_id == user.business_id)
+    if location_id:
+        query = query.where(InventoryShift.location_id == location_id)
+    return query
 
 
-def get_shift(db: Session, *, user: User, shift_id: uuid.UUID) -> InventoryShift:
-    shift = db.scalar(_shift_query(user).where(InventoryShift.id == shift_id))
+def get_shift(db: Session, *, user: User, shift_id: uuid.UUID, location_id: uuid.UUID | None = None) -> InventoryShift:
+    shift = db.scalar(_shift_query(user, location_id).where(InventoryShift.id == shift_id))
     if not shift:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Turno inexistente")
     return shift
 
 
 def list_shifts(
-    db: Session, *, user: User, state: ShiftStatus | None = None, limit: int = 50
+    db: Session, *, user: User, state: ShiftStatus | None = None, limit: int = 50, location_id: uuid.UUID | None = None
 ) -> list[InventoryShift]:
-    query = _shift_query(user)
+    query = _shift_query(user, location_id)
     if state:
         query = query.where(InventoryShift.status == state)
     return list(
@@ -66,6 +63,7 @@ def _dispatch_items(
     items: list[ShiftOpenItem],
     operation_key: str,
     observation: str | None,
+    location_id: uuid.UUID | None = None,
 ) -> None:
     for item_payload in sorted(
         items,
@@ -93,7 +91,7 @@ def _dispatch_items(
                     * snapshot.base
                     / Decimal(transformation.input_quantity)
                 )
-        balance = _locked_balance(db, product)
+        balance = _locked_balance(db, product, location_id)
         before = Decimal(balance.quantity)
         after = before - snapshot.base
         if after < 0:
@@ -123,6 +121,7 @@ def _dispatch_items(
         db.flush()
         movement = StockMovement(
             business_id=user.business_id,
+            location_id=location_id,
             product_id=product.id,
             movement_type=MovementType.SHIFT_DISPATCH,
             original_quantity=snapshot.original,
@@ -168,15 +167,16 @@ def _add_automatic_items(db: Session, *, user: User, shift: InventoryShift) -> i
     return len(products)
 
 
-def open_shift(db: Session, *, user: User, payload: ShiftOpenCreate) -> InventoryShift:
+def open_shift(db: Session, *, user: User, payload: ShiftOpenCreate, location_id: uuid.UUID | None = None) -> InventoryShift:
     existing = db.scalar(
-        _shift_query(user).where(InventoryShift.idempotency_key == payload.idempotency_key)
+        _shift_query(user, location_id).where(InventoryShift.idempotency_key == payload.idempotency_key)
     )
     if existing:
         return existing
 
     shift = InventoryShift(
         business_id=user.business_id,
+        location_id=location_id,
         name=payload.name.strip(),
         business_date=payload.business_date,
         opened_by_id=user.id,
@@ -193,6 +193,7 @@ def open_shift(db: Session, *, user: User, payload: ShiftOpenCreate) -> Inventor
         items=payload.items,
         operation_key=payload.idempotency_key,
         observation=payload.observation,
+        location_id=location_id,
     )
     automatic_count = _add_automatic_items(db, user=user, shift=shift)
     if not payload.items and not automatic_count:
@@ -214,7 +215,7 @@ def open_shift(db: Session, *, user: User, payload: ShiftOpenCreate) -> Inventor
     )
     db.commit()
     db.expire(shift, ["items"])
-    return get_shift(db, user=user, shift_id=shift.id)
+    return get_shift(db, user=user, shift_id=shift.id, location_id=location_id)
 
 
 def add_shift_items(
@@ -223,9 +224,10 @@ def add_shift_items(
     user: User,
     shift_id: uuid.UUID,
     payload: ShiftAddItemsCreate,
+    location_id: uuid.UUID | None = None,
 ) -> InventoryShift:
     shift = db.scalar(
-        _shift_query(user).where(InventoryShift.id == shift_id).with_for_update()
+        _shift_query(user, location_id).where(InventoryShift.id == shift_id).with_for_update()
     )
     if not shift:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Turno inexistente")
@@ -241,6 +243,7 @@ def add_shift_items(
         items=payload.items,
         operation_key=payload.idempotency_key,
         observation=payload.observation,
+        location_id=location_id,
     )
     audit(
         db,
@@ -253,7 +256,7 @@ def add_shift_items(
     )
     db.commit()
     db.expire(shift, ["items"])
-    return get_shift(db, user=user, shift_id=shift.id)
+    return get_shift(db, user=user, shift_id=shift.id, location_id=location_id)
 
 
 def close_shift(
@@ -262,9 +265,10 @@ def close_shift(
     user: User,
     shift_id: uuid.UUID,
     payload: ShiftCloseCreate,
+    location_id: uuid.UUID | None = None,
 ) -> InventoryShift:
     shift = db.scalar(
-        _shift_query(user).where(InventoryShift.id == shift_id).with_for_update()
+        _shift_query(user, location_id).where(InventoryShift.id == shift_id).with_for_update()
     )
     if not shift:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Turno inexistente")
@@ -355,7 +359,7 @@ def close_shift(
                     status.HTTP_422_UNPROCESSABLE_ENTITY,
                     f"El producto consumido {consumed_product.name} está inactivo",
                 )
-            balance = _locked_balance(db, consumed_product)
+            balance = _locked_balance(db, consumed_product, location_id)
             before = Decimal(balance.quantity)
             after = before - consumed_quantity
             if after < 0:
@@ -366,6 +370,7 @@ def close_shift(
             db.add(
                 StockMovement(
                     business_id=user.business_id,
+                    location_id=location_id,
                     product_id=consumed_product.id,
                     movement_type=MovementType.SHIFT_DISPATCH,
                     original_quantity=consumed_quantity,
@@ -399,7 +404,7 @@ def close_shift(
         if line.automatic_control:
             direct_used = Decimal(close_item.used_quantity)
             used_total = direct_used + sold_total
-            balance = _locked_balance(db, line.product)
+            balance = _locked_balance(db, line.product, location_id)
             before = Decimal(balance.quantity)
             after = before - used_total
             if after < 0:
@@ -422,6 +427,7 @@ def close_shift(
                 db.add(
                     StockMovement(
                         business_id=user.business_id,
+                        location_id=location_id,
                         product_id=line.product_id,
                         movement_type=MovementType.SHIFT_DISPATCH,
                         original_quantity=used_total,
@@ -539,7 +545,7 @@ def close_shift(
         if loss:
             loss_reason = active_loss_reason(db, user.business_id, close_item.loss_reason).name
 
-        balance = _locked_balance(db, line.product)
+        balance = _locked_balance(db, line.product, location_id)
         before_return = Decimal(balance.quantity)
         return_before_loss = returned + loss
         after_return = before_return + return_before_loss
@@ -547,6 +553,7 @@ def close_shift(
             db.add(
                 StockMovement(
                     business_id=user.business_id,
+                    location_id=location_id,
                     product_id=line.product_id,
                     movement_type=MovementType.SHIFT_RETURN,
                     original_quantity=return_before_loss,
@@ -571,6 +578,7 @@ def close_shift(
             db.add(
                 StockMovement(
                     business_id=user.business_id,
+                    location_id=location_id,
                     product_id=line.product_id,
                     movement_type=MovementType.LOSS,
                     original_quantity=loss,
@@ -590,12 +598,13 @@ def close_shift(
             balance.quantity = after_loss
 
         if reuse_product:
-            reuse_balance = _locked_balance(db, reuse_product)
+            reuse_balance = _locked_balance(db, reuse_product, location_id)
             reuse_before = Decimal(reuse_balance.quantity)
             reuse_after = reuse_before + reusable
             db.add(
                 StockMovement(
                     business_id=user.business_id,
+                    location_id=location_id,
                     product_id=reuse_product.id,
                     movement_type=MovementType.ENTRY,
                     original_quantity=reusable,
@@ -652,12 +661,13 @@ def close_shift(
             actual_output = Decimal(close_item.actual_output_quantity)
             if actual_output:
                 output_product = _product(db, user.business_id, line.output_product_id)
-                output_balance = _locked_balance(db, output_product)
+                output_balance = _locked_balance(db, output_product, location_id)
                 output_before = Decimal(output_balance.quantity)
                 output_after = output_before + actual_output
                 db.add(
                     StockMovement(
                         business_id=user.business_id,
+                        location_id=location_id,
                         product_id=output_product.id,
                         movement_type=MovementType.ENTRY,
                         original_quantity=actual_output,
@@ -711,4 +721,4 @@ def close_shift(
             },
         )
     db.commit()
-    return get_shift(db, user=user, shift_id=shift.id)
+    return get_shift(db, user=user, shift_id=shift.id, location_id=location_id)

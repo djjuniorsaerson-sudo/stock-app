@@ -3,6 +3,7 @@ export type Product = { id:string; internal_code:string; name:string; descriptio
 export type Category = { id:string; name:string; description?:string; active:boolean }
 export type LossReason = { id:string; name:string; active:boolean }
 export type Unit = { id:string; name:string; abbreviation:string; unit_type:string; decimal_places:number; active:boolean }
+export type StorageLocation = { id:string; name:string; active:boolean }
 export type PresentationConsumptionRule = { product_id:string; quantity:string }
 export type Presentation = { id:string; product_id:string; name:string; code:string|null; conversion_factor:string; use_for_entry:boolean; use_for_consumption:boolean; use_for_sale:boolean; variable_quantity:boolean; consumption_rules?:PresentationConsumptionRule[]|null; active:boolean }
 export type ProductTransformation = { id:string; source_product_id:string; name:string; input_quantity:string; output_name:string; output_unit_id:string; output_product_id:string|null; expected_output_quantity:string|null; requires_actual_quantity:boolean; active:boolean }

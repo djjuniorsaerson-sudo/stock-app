@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { AlertTriangle, CheckCircle2, FolderTree, Pencil, Plus, Ruler, Save, X } from 'lucide-react'
+import { AlertTriangle, Boxes, CheckCircle2, FolderTree, Pencil, Plus, Ruler, Save, X } from 'lucide-react'
 import { api } from '../lib/api'
-import type { Category, LossReason, Unit } from '../types'
+import type { Category, LossReason, StorageLocation, Unit } from '../types'
 
 type Editing = { id: string; name: string; description?: string; active: boolean }
 type EditingUnit = Unit
@@ -10,6 +10,7 @@ export function Settings() {
   const [categories, setCategories] = useState<Category[]>([])
   const [reasons, setReasons] = useState<LossReason[]>([])
   const [units, setUnits] = useState<Unit[]>([])
+  const [locations, setLocations] = useState<StorageLocation[]>([])
   const [categoryName, setCategoryName] = useState('')
   const [categoryDescription, setCategoryDescription] = useState('')
   const [reasonName, setReasonName] = useState('')
@@ -17,6 +18,7 @@ export function Settings() {
   const [unitAbbreviation, setUnitAbbreviation] = useState('')
   const [unitType, setUnitType] = useState('count')
   const [unitDecimals, setUnitDecimals] = useState('0')
+  const [locationName, setLocationName] = useState('')
   const [editingCategory, setEditingCategory] = useState<Editing | null>(null)
   const [editingReason, setEditingReason] = useState<Editing | null>(null)
   const [editingUnit, setEditingUnit] = useState<EditingUnit | null>(null)
@@ -28,10 +30,12 @@ export function Settings() {
     api<Category[]>('/categories'),
     api<LossReason[]>('/loss-reasons'),
     api<Unit[]>('/units'),
-  ]).then(([categoryList, reasonList, unitList]) => {
+    api<StorageLocation[]>('/locations?include_inactive=true'),
+  ]).then(([categoryList, reasonList, unitList, locationList]) => {
     setCategories(categoryList)
     setReasons(reasonList)
     setUnits(unitList)
+    setLocations(locationList)
   })
 
   useEffect(() => { load().catch((requestError) => setError(requestError instanceof Error ? requestError.message : 'No se pudo cargar la configuración')) }, [])
@@ -69,6 +73,16 @@ export function Settings() {
     ).then(() => { setUnitName(''); setUnitAbbreviation(''); setUnitType('count'); setUnitDecimals('0') })
   }
 
+  function createLocation(event: FormEvent) {
+    event.preventDefault()
+    run(() => api('/locations', { method: 'POST', body: JSON.stringify({ name: locationName }) }), 'Ubicación creada.').then(() => setLocationName(''))
+  }
+
+  const toggleLocation = (location: StorageLocation) => run(
+    () => api(`/locations/${location.id}`, { method: 'PUT', body: JSON.stringify({ name: location.name, active: !location.active }) }),
+    'Ubicación actualizada.',
+  )
+
   const saveCategory = () => editingCategory && run(
     () => api(`/categories/${editingCategory.id}`, { method: 'PUT', body: JSON.stringify({ name: editingCategory.name, description: editingCategory.description || null, active: editingCategory.active }) }),
     'Categoría actualizada.',
@@ -97,6 +111,12 @@ export function Settings() {
     <div><p className="text-sm font-medium text-brand-700">Catálogos del sistema</p><h2 className="mt-1 text-2xl font-bold">Configuración</h2><p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600">Definí las opciones que usa el equipo al cargar productos y registrar pérdidas.</p></div>
     {success && <div role="status" className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm font-semibold text-emerald-800"><CheckCircle2 size={18}/>{success}</div>}
     {error && <div role="alert" className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700"><AlertTriangle size={18}/>{error}</div>}
+
+    <section className="panel overflow-hidden">
+      <div className="border-b border-slate-200 p-5"><div className="flex items-center gap-3"><span className="grid size-10 place-items-center rounded-lg bg-emerald-50 text-emerald-700"><Boxes size={20}/></span><div><h3 className="font-bold">Freezers y heladeras</h3><p className="text-sm text-slate-500">Creá cada lugar y elegilo desde el selector de arriba. Cada uno tiene su propio stock e historial.</p></div></div></div>
+      <form onSubmit={createLocation} className="flex flex-col gap-3 border-b border-slate-200 bg-slate-50 p-4 sm:flex-row"><div className="flex-1"><label className="label" htmlFor="new-location">Nombre del lugar</label><input id="new-location" className="field bg-white" value={locationName} onChange={(event)=>setLocationName(event.target.value)} placeholder="Ej.: Freezer de producción" maxLength={120} required/></div><button className="btn-primary self-end" disabled={busy || !locationName.trim()}><Plus size={16}/>Agregar lugar</button></form>
+      <div className="divide-y divide-slate-100">{locations.map((location) => <div key={location.id} className="flex items-center gap-3 px-5 py-3"><span className={`size-2 rounded-full ${location.active?'bg-emerald-500':'bg-slate-300'}`}/><span className={`flex-1 text-sm font-semibold ${location.active?'':'text-slate-400'}`}>{location.name}</span><span className="text-xs text-slate-500">{location.active?'Activa':'Inactiva'}</span><button type="button" className="btn-secondary px-3 py-1.5 text-xs" disabled={busy || locations.filter((item)=>item.active).length === 1 && location.active} onClick={()=>toggleLocation(location)}>{location.active?'Desactivar':'Activar'}</button></div>)}</div>
+    </section>
 
     <section className="panel overflow-hidden">
       <div className="border-b border-slate-200 p-5"><div className="flex items-center gap-3"><span className="grid size-10 place-items-center rounded-lg bg-red-50 text-red-700"><AlertTriangle size={20}/></span><div><h3 className="font-bold">Motivos de pérdida</h3><p className="text-sm text-slate-500">Son las opciones que aparecen al descontar una pérdida o anotar el resultado de una producción.</p></div></div></div>

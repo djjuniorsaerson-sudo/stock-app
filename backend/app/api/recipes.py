@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from app.api.deps import Db, require
+from app.api.deps import CurrentLocation, Db, require
 from app.schemas import (
     RecipeCreate,
     RecipeGroupCreate,
@@ -73,6 +73,7 @@ def produce(
     recipe_id: uuid.UUID,
     payload: RecipeProduceCreate,
     db: Db,
+    location: CurrentLocation,
     user=Depends(require("shifts.create")),
 ):
-    return produce_recipe(db, user=user, recipe_id=recipe_id, payload=payload)
+    return produce_recipe(db, user=user, recipe_id=recipe_id, payload=payload, location_id=location.id)

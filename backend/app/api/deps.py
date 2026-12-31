@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import token_digest
-from app.models import PermissionEffect, Session as UserSession, User
+from app.models import PermissionEffect, Session as UserSession, StorageLocation, User
 
 Db = Annotated[Session, Depends(get_db)]
 
@@ -52,6 +52,34 @@ def current_user(
 
 
 CurrentUser = Annotated[User, Depends(current_user)]
+
+
+def current_location(request: Request, db: Db, user: CurrentUser) -> StorageLocation:
+    requested = request.headers.get("X-Location-ID")
+    query = select(StorageLocation).where(
+        StorageLocation.business_id == user.business_id,
+        StorageLocation.active.is_(True),
+    )
+    if requested:
+        try:
+            import uuid
+            location_id = uuid.UUID(requested)
+        except ValueError:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "La ubicación elegida no es válida")
+        query = query.where(StorageLocation.id == location_id)
+    location = db.scalar(query.order_by(StorageLocation.created_at))
+    if not location:
+        # Keeps old development databases usable; migrations create this explicitly in production.
+        location = StorageLocation(business_id=user.business_id, name="Depósito principal")
+        db.add(location)
+        db.commit()
+        db.refresh(location)
+    if not location:
+        raise HTTPException(status.HTTP_409_CONFLICT, "No hay una ubicación activa configurada")
+    return location
+
+
+CurrentLocation = Annotated[StorageLocation, Depends(current_location)]
 
 
 def require(permission: str) -> Callable:
