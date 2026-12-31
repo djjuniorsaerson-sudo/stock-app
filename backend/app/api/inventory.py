@@ -80,7 +80,7 @@ def stock(
     )
     query = (
         select(Product, LocationStockBalance.quantity, Category.name, last_move.c.last_at)
-        .outerjoin(LocationStockBalance, (LocationStockBalance.product_id == Product.id) & (LocationStockBalance.location_id == location.id))
+        .join(LocationStockBalance, (LocationStockBalance.product_id == Product.id) & (LocationStockBalance.location_id == location.id))
         .outerjoin(Category, Category.id == Product.category_id)
         .outerjoin(last_move, last_move.c.product_id == Product.id)
         .where(
